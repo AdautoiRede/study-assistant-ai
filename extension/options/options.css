@@ -1,0 +1,38 @@
+/* Página de configurações */
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 20px 8px;
+}
+.page-header h1 { margin: 0; font-size: 22px; }
+.page-header p { margin: 0; }
+
+.page { max-width: 880px; margin: 0 auto; padding: 8px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+.page h2 { margin: 0 0 10px; font-size: 16px; }
+.page .card { display: flex; flex-direction: column; gap: 10px; }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.check { display: flex; gap: 8px; align-items: center; }
+.center { text-align: center; }
+kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface-2); }
+code { font-family: var(--mono); font-size: 12px; background: var(--code-bg); padding: 1px 4px; border-radius: 4px; }
+textarea#opt-prices { font-family: var(--mono); font-size: 12.5px; }
+
+.providers { display: flex; flex-direction: column; gap: 10px; }
+.provider { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.provider.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.provider-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.provider-head h3 { margin: 0; font-size: 15px; margin-right: auto; }
+.provider .row { flex-wrap: wrap; }
+.provider .result { font-size: 12.5px; }
+.provider .result.ok { color: var(--ok); }
+.provider .result.err { color: var(--err); }
+
+.site-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.site-list li { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--surface-2); border-radius: 6px; font-family: var(--mono); font-size: 12.5px; }
+
+#default-prices table { border-collapse: collapse; margin-top: 6px; }
+#default-prices td, #default-prices th { border: 1px solid var(--border); padding: 3px 8px; text-align: left; }

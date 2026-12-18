@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study Assistant AI — Configurações</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <header class="page-header">
+    <img src="../icons/icon48.png" alt="" width="36" height="36">
+    <div>
+      <h1>Study Assistant AI</h1>
+      <p class="muted">Configurações · versão <span id="version"></span></p>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="card">
+      <h2>1. Provedor e modo padrão</h2>
+      <div class="grid-3">
+        <label class="field"><span>Provedor ativo</span><select id="opt-provider"></select></label>
+        <label class="field"><span>Modo de resposta</span>
+          <select id="opt-mode">
+            <option value="quick">Resposta rápida</option>
+            <option value="detailed">Resposta detalhada</option>
+            <option value="learning">Modo aprendizado</option>
+          </select>
+        </label>
+        <label class="field"><span>Tema</span>
+          <select id="opt-theme">
+            <option value="system">Automático (sistema)</option>
+            <option value="light">Claro</option>
+            <option value="dark">Escuro</option>
+          </select>
+        </label>
+      </div>
+      <p class="muted small">Recomendação de custo: <strong>Gemini</strong> (plano gratuito) ou <strong>Ollama</strong> (local, gratuito) para começar; <strong>Claude Haiku 5.5</strong> ou <strong>GPT-5.4 nano</strong> para ótimo custo-benefício pago.</p>
+    </section>
+
+    <section class="card">
+      <h2>2. Provedores de IA</h2>
+      <p class="muted small">As chaves ficam salvas somente neste navegador e são enviadas exclusivamente à API do respectivo provedor.</p>
+      <div id="providers" class="providers"></div>
+    </section>
+
+    <section class="card">
+      <h2>3. Geração</h2>
+      <div class="grid-3">
+        <label class="field"><span>Máx. tokens de saída</span><input id="opt-maxTokens" type="number" min="256" max="32000" step="256"></label>
+        <label class="field"><span>Temperatura (vazio = padrão do modelo)</span><input id="opt-temperature" type="number" min="0" max="2" step="0.1" placeholder="padrão"></label>
+        <label class="field"><span>Máx. caracteres da página</span><input id="opt-maxPageChars" type="number" min="2000" max="100000" step="1000"></label>
+      </div>
+      <p class="muted small">Modelos com raciocínio (ex.: GPT-5.x, Gemini) gastam parte dos tokens de saída "pensando": mantenha pelo menos 4096.</p>
+    </section>
+
+    <section class="card">
+      <h2>4. Privacidade e histórico</h2>
+      <label class="check"><input id="opt-redactPII" type="checkbox"> Mascarar e-mails, CPF/CNPJ, telefones e tokens antes de enviar à IA</label>
+      <label class="check"><input id="opt-saveHistory" type="checkbox"> Salvar as análises no histórico local</label>
+      <div class="grid-3">
+        <label class="field"><span>Limite de registros no histórico</span><input id="opt-historyLimit" type="number" min="10" max="5000" step="10"></label>
+      </div>
+      <div class="row wrap">
+        <button id="btn-export-history" type="button">Exportar histórico (JSON)</button>
+        <button id="btn-clear-history" type="button" class="danger">Apagar histórico</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>5. Segurança das chaves (senha mestra)</h2>
+      <p class="muted small">Opcional. Com a senha mestra ativa, as chaves são cifradas (AES-GCM 256 + PBKDF2) e precisam ser desbloqueadas a cada nova sessão do navegador.</p>
+      <div id="security"></div>
+    </section>
+
+    <section class="card">
+      <h2>6. Acesso aos sites</h2>
+      <p class="muted small">
+        Por padrão a extensão só lê uma aba quando você a aciona pelo atalho <kbd>Alt+Shift+Q</kbd> ou pelo menu do botão direito (permissão temporária).
+        Para usar os botões do painel sem isso, autorize aqui os sites dos seus cursos.
+      </p>
+      <div class="row">
+        <label class="field grow"><span>Domínio da plataforma</span><input id="site-input" placeholder="ex.: ava.minhafaculdade.edu.br"></label>
+        <button id="btn-site-add" type="button" class="primary">Autorizar</button>
+      </div>
+      <ul id="site-list" class="site-list"></ul>
+      <div class="row wrap">
+        <button id="btn-site-all" type="button">Autorizar todos os sites</button>
+        <button id="btn-site-none" type="button" class="danger">Revogar todos</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>7. Preços personalizados (estimativa de custo)</h2>
+      <p class="muted small">US$ por 1 milhão de tokens. Use para corrigir valores desatualizados ou adicionar modelos. Exemplo:
+        <code>{"gemini-3.5-flash-lite": {"input": 0.10, "output": 0.40}}</code></p>
+      <textarea id="opt-prices" rows="5" spellcheck="false"></textarea>
+      <div class="row wrap">
+        <button id="btn-save-prices" type="button" class="primary">Salvar preços</button>
+        <span id="prices-status" class="small muted"></span>
+      </div>
+      <details>
+        <summary class="small">Tabela padrão (referência dez/2026 — confira os preços oficiais)</summary>
+        <div id="default-prices" class="small"></div>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>8. Restaurar</h2>
+      <div class="row wrap">
+        <button id="btn-reset" type="button">Restaurar configurações padrão</button>
+        <button id="btn-wipe" type="button" class="danger">Apagar todos os dados da extensão</button>
+      </div>
+    </section>
+
+    <p class="muted small center">
+      Study Assistant AI é uma ferramenta de apoio ao estudo. Ela nunca preenche nem envia respostas: revise as sugestões
+      e respeite as regras da sua instituição e da plataforma de ensino.
+    </p>
+  </main>
+</body>
+</html>

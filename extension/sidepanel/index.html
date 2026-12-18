@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study Assistant AI</title>
+  <link rel="stylesheet" href="../shared/ui.css">
+  <link rel="stylesheet" href="sidepanel.css">
+  <!-- Extrator (script clássico) reaproveitado para interpretar textos selecionados -->
+  <script src="../content/extractor.js"></script>
+  <script type="module" src="sidepanel.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img src="../icons/icon32.png" alt="" width="20" height="20">
+      <span>Study Assistant AI</span>
+    </div>
+    <div class="header-actions">
+      <button id="btn-theme" class="icon-btn" type="button" title="Tema: automático" aria-label="Alternar tema">◐</button>
+      <button id="btn-options" class="icon-btn" type="button" title="Configurações" aria-label="Abrir configurações">⚙</button>
+    </div>
+  </header>
+
+  <div id="lock-bar" class="banner warn lock-bar" hidden>
+    <form id="unlock-form" class="row">
+      <label class="grow field"><span>🔒 Chaves protegidas por senha mestra</span>
+        <input id="unlock-pass" type="password" placeholder="Senha mestra" autocomplete="current-password">
+      </label>
+      <button type="submit" class="primary">Desbloquear</button>
+    </form>
+  </div>
+
+  <section class="controls">
+    <div class="row">
+      <label class="field provider-field"><span>Provedor</span>
+        <select id="sel-provider" aria-label="Provedor de IA"></select>
+      </label>
+      <label class="field grow"><span>Modelo</span>
+        <input id="inp-model" list="model-list" autocomplete="off" spellcheck="false" aria-label="Modelo de IA">
+        <datalist id="model-list"></datalist>
+      </label>
+      <button id="btn-refresh-models" class="icon-btn" type="button" title="Buscar modelos disponíveis na sua conta" aria-label="Buscar modelos">↻</button>
+    </div>
+    <div class="segmented" role="radiogroup" aria-label="Modo de resposta" id="mode-group">
+      <button type="button" role="radio" data-mode="quick" title="Alternativa sugerida e justificativa curta">⚡ Rápida</button>
+      <button type="button" role="radio" data-mode="detailed" title="Análise completa da questão e de todas as alternativas">🔍 Detalhada</button>
+      <button type="button" role="radio" data-mode="learning" title="Explicação didática dos conceitos envolvidos">🎓 Aprendizado</button>
+    </div>
+    <label class="field"><span>Curso / disciplina (opcional)</span>
+      <input id="inp-course" list="course-list" placeholder="Ex.: Estrutura de Dados" autocomplete="off">
+      <datalist id="course-list"></datalist>
+    </label>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-btn-analysis" data-tab="analysis" aria-selected="true">Análise</button>
+    <button type="button" role="tab" id="tab-btn-history" data-tab="history" aria-selected="false">Histórico</button>
+  </nav>
+
+  <main>
+    <section id="tab-analysis" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-analysis">
+      <div class="actions">
+        <button id="btn-question" type="button" class="primary wide" title="Detecta a questão da página (atalho: Alt+Shift+Q)">🎯 Analisar questão</button>
+        <button id="btn-page" type="button" title="Analisa todas as questões e o texto da página">📄 Analisar página</button>
+        <button id="btn-selection" type="button" title="Analisa o texto que você selecionou na página">✂️ Texto selecionado</button>
+        <button id="btn-area" type="button" title="Clique em uma área da página para analisá-la">🖱️ Selecionar área</button>
+        <button id="btn-image" type="button" title="Captura a área visível da aba e envia a um modelo multimodal">🖼️ Analisar imagem</button>
+      </div>
+
+      <div id="notices" class="stack" aria-live="polite"></div>
+      <div id="picker-list" class="card picker" hidden></div>
+
+      <div id="busy" class="busy" hidden>
+        <div class="spinner"></div>
+        <span id="busy-text" class="grow">Analisando…</span>
+        <button id="btn-cancel" type="button" class="link">Cancelar</button>
+      </div>
+
+      <div id="results" class="stack"></div>
+
+      <section id="followup" class="followup" hidden>
+        <h3>Perguntas complementares</h3>
+        <div id="chat" class="stack"></div>
+        <form id="followup-form" class="followup-form">
+          <textarea id="followup-input" rows="2" placeholder="Ex.: Por que a alternativa C está errada? (Ctrl+Enter envia)"></textarea>
+          <button type="submit" class="primary">Enviar</button>
+        </form>
+      </section>
+
+      <div id="empty-state" class="empty-state">
+        <p><strong>Como usar</strong></p>
+        <ol>
+          <li>Configure um provedor de IA em <button type="button" class="link" id="link-options">Configurações</button>.</li>
+          <li>Abra a página da atividade e clique em <strong>Analisar questão</strong>.</li>
+          <li>Revise a sugestão e a justificativa antes de responder.</li>
+        </ol>
+        <p class="muted small">Dica: se a questão não for detectada, selecione o texto e use <em>Texto selecionado</em>, ou use <em>Selecionar área</em>.</p>
+      </div>
+    </section>
+
+    <section id="tab-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history" hidden>
+      <div class="row">
+        <input id="hist-search" type="search" placeholder="Pesquisar no histórico…" aria-label="Pesquisar no histórico">
+        <select id="hist-course" aria-label="Filtrar por curso"><option value="">Todos os cursos</option></select>
+      </div>
+      <div class="row wrap hist-tools">
+        <button id="hist-export-json" type="button">Exportar JSON</button>
+        <button id="hist-export-csv" type="button">Exportar CSV</button>
+        <button id="hist-clear" type="button" class="danger">Limpar tudo</button>
+      </div>
+      <div id="hist-count" class="muted small"></div>
+      <ul id="hist-list" class="hist-list"></ul>
+    </section>
+  </main>
+
+  <footer class="disclaimer">
+    Sugestões geradas por IA podem conter erros. Revise antes de responder e respeite as regras da sua instituição.
+  </footer>
+</body>
+</html>
