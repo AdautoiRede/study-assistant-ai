@@ -209,3 +209,16 @@ describe('quadros de editor de texto e imagens', () => {
     assert.equal(SAA.extractPage(descr).questions[0].needsImage, false);
   });
 });
+
+describe('imagens da questão para download', () => {
+  test('guarda o endereço absoluto das imagens sem descrição (não das descritas nem de ícones)', () => {
+    const doc = makeDoc(PLATAFORMA_A, { url: URL_A });
+    const r = SAA.extractPage(doc);
+    const desafio = r.questions.find((q) => q.number === 'Desafio');
+    const ex = r.questions.find((q) => q.type === 'multiple_choice');
+    assert.deepEqual(desafio.imageUrls, ['https://etepead.grupoa.education/plataforma/grafico.png']);
+    assert.deepEqual(ex.imageUrls, ['https://etepead.grupoa.education/plataforma/conjuntos.jpg']);
+    const other = makeDoc('<main><p>Questão 1. Veja a figura e responda qual é o valor correto de x.</p><img src="https://cdn.ex.com/a.png" width="500" height="300" alt="Triângulo com lados 3, 4 e x"><img src="/i.png" width="16" height="16"><label><input type="radio" name="a"> 5</label><label><input type="radio" name="a"> 6</label></main>');
+    assert.deepEqual(SAA.extractPage(other).questions[0].imageUrls, []);
+  });
+});

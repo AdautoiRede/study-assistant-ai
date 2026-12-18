@@ -43,15 +43,20 @@
   ],
   "optional_host_permissions": [
     "https://*/*",
-    "http://*/*"
+    "http://*/*",
+    "<all_urls>"
   ],
   "commands": {
     "_execute_action": {
-      "suggested_key": { "default": "Alt+Shift+S" },
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
       "description": "Abrir o painel do Study Assistant AI"
     },
     "analyze-question": {
-      "suggested_key": { "default": "Alt+Shift+Q" },
+      "suggested_key": {
+        "default": "Alt+Shift+Q"
+      },
       "description": "Analisar a questão da página atual"
     }
   },

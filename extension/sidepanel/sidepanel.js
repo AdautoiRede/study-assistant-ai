@@ -294,6 +294,23 @@ function accessError(err) {
     e.message = 'A extensão ainda não tem permissão para ler esta página.';
     e.code = 'permission';
   }
+  e.detail = msg; // mensagem original do Chrome, exibida em "Detalhe técnico"
+  return e;
+}
+
+/**
+ * Erro da captura de tela. O Chrome só permite capturar com activeTab (extensão
+ * acionada nesta aba pelo ícone, atalho ou menu) ou com acesso a <all_urls>;
+ * autorizar apenas o site NÃO basta.
+ */
+function captureError(err) {
+  const msg = String(err?.message || err);
+  if (/chrome:\/\/|webstore|chromewebstore/i.test(msg)) return accessError(err);
+  const e = new Error('O Chrome não deixou a extensão tirar print desta aba. Para captura de tela, autorizar só o site não basta: '
+    + 'é preciso acionar a extensão nesta aba (atalho Alt+Shift+Q ou menu do botão direito → "Study Assistant AI") '
+    + 'ou permitir capturas em todos os sites.');
+  e.code = 'capture';
+  e.detail = msg;
   return e;
 }
 
@@ -368,6 +385,20 @@ function handleError(err, retry) {
     showPermissionHelp(err, retry);
     return;
   }
+  if (err?.code === 'capture') {
+    const box = notice('warn', err.message, {
+      actions: [{
+        label: 'Permitir capturas de tela',
+        primary: true,
+        onClick: async () => {
+          const ok = await chrome.permissions.request({ origins: ['<all_urls>'] });
+          if (ok) retry?.();
+        },
+      }],
+    });
+    if (err.detail) box.append(h('div', { class: 'small muted' }, `Detalhe técnico: ${err.detail}`));
+    return;
+  }
   console.error('[Study Assistant AI]', err);
   notice('error', err?.message || String(err));
 }
@@ -398,7 +429,8 @@ async function showPermissionHelp(err, retry) {
       if (ok) retry?.();
     },
   });
-  notice('warn', `${err.message} Você pode conceder acesso permanente abaixo, ou acesso temporário só a esta aba usando o atalho Alt+Shift+Q ou o menu do botão direito → "Study Assistant AI". Os sites autorizados podem ser revogados nas Configurações.`, { actions });
+  const box = notice('warn', `${err.message} Você pode conceder acesso permanente abaixo, ou acesso temporário só a esta aba usando o atalho Alt+Shift+Q ou o menu do botão direito → "Study Assistant AI". Os sites autorizados podem ser revogados nas Configurações.`, { actions });
+  if (err.detail) box.append(h('div', { class: 'small muted' }, `Detalhe técnico: ${err.detail}`));
 }
 
 /* ==================================================================== *
@@ -550,7 +582,7 @@ async function analyzeImage({ area = null, picking = null, questions = null } = 
     try {
       dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
     } catch (err) {
-      throw accessError(err);
+      throw captureError(err);
     }
     // O retângulo só é confiável no frame principal (em iframes ele é relativo ao iframe)
     const cropRect = area?.isTop && area.rect && area.viewport ? { rect: area.rect, viewport: area.viewport } : null;
@@ -600,13 +632,33 @@ async function analyzeImage({ area = null, picking = null, questions = null } = 
  */
 async function shrinkImage(dataUrl, maxEdge, crop = null) {
   const blob = await (await fetch(dataUrl)).blob();
-  const bmp = await createImageBitmap(blob);
-  const c = crop ? computeCrop(crop.rect, crop.viewport, bmp.width, bmp.height) : null;
-  const src = c || { sx: 0, sy: 0, sw: bmp.width, sh: bmp.height };
+  return imageFromBlob(blob, maxEdge, crop);
+}
+
+/** Decodifica (inclusive SVG), recorta/reduz e converte para JPEG com fundo branco. */
+async function imageFromBlob(blob, maxEdge, crop = null) {
+  let bmp;
+  let objectUrl = null;
+  try {
+    bmp = await createImageBitmap(blob);
+  } catch (_) {
+    objectUrl = URL.createObjectURL(blob);
+    bmp = new Image();
+    bmp.src = objectUrl;
+    await bmp.decode();
+  }
+  const bw = bmp.naturalWidth || bmp.width;
+  const bh = bmp.naturalHeight || bmp.height;
+  const c = crop ? computeCrop(crop.rect, crop.viewport, bw, bh) : null;
+  const src = c || { sx: 0, sy: 0, sw: bw, sh: bh };
   const { width: w, height: hgt } = fitWithin(src.sw, src.sh, maxEdge);
   const canvas = new OffscreenCanvas(w, hgt);
-  canvas.getContext('2d').drawImage(bmp, src.sx, src.sy, src.sw, src.sh, 0, 0, w, hgt);
-  bmp.close();
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#ffffff'; // PNG transparente ficaria preto em JPEG
+  g.fillRect(0, 0, w, hgt);
+  g.drawImage(bmp, src.sx, src.sy, src.sw, src.sh, 0, 0, w, hgt);
+  if (bmp.close) bmp.close();
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
   const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
   const b64 = await new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -712,9 +764,68 @@ function progressCallbacks(baseText) {
   };
 }
 
+/**
+ * Anexa as imagens sem descrição da própria questão, baixando-as pelo endereço
+ * (qualidade total, sem depender do que está visível na tela). Pede permissão
+ * só para o servidor das imagens. Se não der, recorre à captura de tela.
+ */
+async function includeQuestionImages(input, opts = {}) {
+  const urls = [...new Set((input.questions || []).filter((q) => q.needsImage).flatMap((q) => q.imageUrls || []))].slice(0, 4);
+  const remote = urls.filter((u) => /^https?:/i.test(u));
+  let granted = urls.length > 0;
+  if (remote.length) {
+    // Deve ser a primeira chamada assíncrona após o clique (exigência do Chrome para pedir permissão)
+    const origins = [...new Set(remote.map((u) => `${new URL(u).origin}/*`))];
+    try {
+      granted = await chrome.permissions.request({ origins });
+    } catch (_) {
+      granted = false;
+    }
+  }
+  const viaScreen = (why) => {
+    clearNotices();
+    if (why) notice('info', why, { timeout: 8000 });
+    startAreaPicker('image', { questions: input.questions });
+  };
+  if (!granted) {
+    viaScreen(urls.length ? 'Sem permissão para baixar a imagem; vamos capturá-la da tela.' : '');
+    return;
+  }
+  await guarded(async () => {
+    setBusy(true, 'Baixando a imagem da questão…');
+    let images = [];
+    try {
+      images = await fetchImages(urls);
+    } finally {
+      setBusy(false);
+    }
+    if (!images.length) {
+      viaScreen('Não consegui baixar a imagem da questão; clique nela na página para capturá-la da tela.');
+      return;
+    }
+    if (images.length < urls.length) notice('info', `${urls.length - images.length} de ${urls.length} imagens não puderam ser baixadas.`, { timeout: 6000 });
+    await analyze({ ...input, images }, { ...opts, textOnly: true });
+  }, () => includeQuestionImages(input, opts));
+}
+
+/** Baixa e reduz imagens (o painel pode buscar em servidores autorizados sem restrição de CORS). */
+async function fetchImages(urls) {
+  const out = [];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { credentials: 'omit' });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (blob.type && !/^image\//.test(blob.type)) continue;
+      out.push(await imageFromBlob(blob, 1600));
+    } catch (_) { /* tenta as demais */ }
+  }
+  return out;
+}
+
 /** Questão única e bem definida: candidata a reaproveitar resposta do histórico. */
 function cacheableQuestion(input) {
-  if (input.image || (input.questions || []).length !== 1) return null;
+  if (input.image || input.images?.length || (input.questions || []).length !== 1) return null;
   if (!['question', 'area', 'selection'].includes(input.kind)) return null;
   return questionFingerprint(input.questions[0]);
 }
@@ -739,7 +850,7 @@ async function analyze(input, { force = false, textOnly = false } = {}) {
         {
           label: 'Incluir a imagem (recomendado)',
           primary: true,
-          onClick: () => { clearNotices(); startAreaPicker('image', { questions: input.questions }); },
+          onClick: () => includeQuestionImages(input, { force }),
         },
         { label: 'Analisar só o texto', onClick: () => guarded(() => analyze(input, { force, textOnly: true }), analyzeQuestion) },
       ],
@@ -788,6 +899,7 @@ async function analyze(input, { force = false, textOnly = false } = {}) {
       input: fullInput,
       mode,
       image: input.image,
+      images: input.images,
       signal: ctrl.signal,
       pricing: pricingOptions(),
       ...progressCallbacks(busyText),
@@ -835,6 +947,7 @@ async function secondOpinion({ auto = false } = {}) {
       input,
       mode: input.mode,
       image: input.image,
+      images: input.images,
       signal: ctrl.signal,
       pricing: pricingOptions(),
       onRetry: progressCallbacks(busyText).onRetry,
@@ -1027,6 +1140,10 @@ function renderAnalysis(result, input) {
   if (input.image?.dataUrl) {
     out.push(h('details', {}, h('summary', { class: 'small muted' }, 'Captura enviada ao modelo'),
       h('img', { class: 'preview-img', src: input.image.dataUrl, alt: 'Captura da área visível da aba' })));
+  }
+  if (input.images?.length) {
+    out.push(h('details', {}, h('summary', { class: 'small muted' }, `Imagem(ns) da questão enviada(s) ao modelo (${input.images.length})`),
+      ...input.images.map((im, i) => h('img', { class: 'preview-img', src: im.dataUrl, alt: `Imagem ${i + 1} da questão` }))));
   }
 
   const parsed = result.parsed;

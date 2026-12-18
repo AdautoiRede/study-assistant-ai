@@ -57,8 +57,10 @@ export async function completeWithFallback({ config, fallbackConfig, request, si
  * @param {Function} [p.onRetry]
  * @param {Function} [p.onFallback]
  */
-export async function runAnalysis({ config, fallbackConfig, input, mode, image, signal, fetchImpl, pricing, onRetry, onFallback, sleep }) {
-  const prompt = buildAnalysisPrompt({ ...input, mode, hasImage: !!image });
+export async function runAnalysis({ config, fallbackConfig, input, mode, image, images, signal, fetchImpl, pricing, onRetry, onFallback, sleep }) {
+  // image = captura de tela; images = imagens da própria questão (baixadas da página)
+  const attached = (images || []).filter(Boolean);
+  const prompt = buildAnalysisPrompt({ ...input, mode, hasImage: !!image, attachedImages: attached.length });
   const started = Date.now();
   const { res, config: used, fallback } = await completeWithFallback({
     config,
@@ -66,7 +68,7 @@ export async function runAnalysis({ config, fallbackConfig, input, mode, image, 
     request: {
       system: prompt.system,
       messages: [{ role: 'user', content: prompt.user }],
-      images: image ? [image] : [],
+      images: (image ? [image] : []).concat(attached),
       json: true,
     },
     signal,

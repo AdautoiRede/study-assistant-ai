@@ -165,3 +165,21 @@ describe('flashcards (Anki)', () => {
     assert.equal(tags, 'study-assistant banco_de_dados_ii');
   });
 });
+
+describe('imagens anexadas da questão', () => {
+  test('o prompt avisa sobre as imagens e todas vão na requisição, depois da captura', async () => {
+    const { buildAnalysisPrompt } = await import('../extension/shared/prompts.js');
+    assert.match(buildAnalysisPrompt({ kind: 'question', questions: [question], attachedImages: 2 }).user, /As 2 imagens da própria questão foram anexadas/);
+    assert.doesNotMatch(buildAnalysisPrompt({ kind: 'question', questions: [question] }).user, /imagens? da própria questão/);
+    const f = fakeFetch(() => ({ body: { choices: [{ message: { content: answerJSON('B') } }], usage: {} } }));
+    await runAnalysis({
+      config: { provider: 'openai', model: 'o', apiKey: 'k' }, mode: 'quick', fetchImpl: f,
+      input: { kind: 'question', questions: [question] },
+      images: [{ mediaType: 'image/jpeg', data: 'AAA' }, { mediaType: 'image/jpeg', data: 'BBB' }],
+    });
+    const content = f.calls[0].body.messages.at(-1).content;
+    const urls = content.filter((p) => p.type === 'image_url').map((p) => p.image_url.url);
+    assert.deepEqual(urls, ['data:image/jpeg;base64,AAA', 'data:image/jpeg;base64,BBB']);
+    assert.match(content.find((p) => p.type === 'text').text, /As 2 imagens/);
+  });
+});

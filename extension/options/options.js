@@ -361,7 +361,7 @@ async function grantedSites() {
 async function renderSites() {
   const origins = await grantedSites();
   $('site-list').replaceChildren(...(origins.length
-    ? origins.map((o) => h('li', {}, h('span', {}, o), h('button', {
+    ? origins.map((o) => h('li', {}, h('span', {}, o === '<all_urls>' ? 'Todos os sites (inclui capturas de tela)' : o), h('button', {
       type: 'button',
       class: 'link',
       onclick: async () => { await chrome.permissions.remove({ origins: [o] }); renderSites(); },

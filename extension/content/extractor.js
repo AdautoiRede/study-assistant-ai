@@ -207,6 +207,16 @@
    * Extração de texto legível (preserva código, tabelas e quebras)
    * ------------------------------------------------------------------ */
 
+  /** Endereço absoluto (http/https/data:image) da imagem carregada, ou '' */
+  function imageUrl(el) {
+    try {
+      const src = String(el.currentSrc || el.src || '');
+      return /^(https?:|data:image\/)/i.test(src) && src.length < 2000000 ? src : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /** Imagem grande o bastante para conter conteúdo (e não um ícone). Sem layout (testes), assume que sim. */
   function isSubstantialImage(el) {
     let w = 0;
@@ -227,6 +237,7 @@
   function createCtx(opts) {
     return {
       opaqueImages: 0,
+      opaqueImageUrls: [],
       parts: [],
       len: 0,
       max: (opts && opts.maxChars) || 50000,
@@ -315,7 +326,11 @@
         let alt = clean(el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('aria-label'));
         if (USELESS_ALT.test(alt)) alt = '';
         ctx.images.push(alt);
-        if (!alt && isSubstantialImage(el)) ctx.opaqueImages++;
+        if (!alt && isSubstantialImage(el)) {
+          ctx.opaqueImages++;
+          const src = imageUrl(el);
+          if (src && ctx.opaqueImageUrls.length < 6 && ctx.opaqueImageUrls.indexOf(src) < 0) ctx.opaqueImageUrls.push(src);
+        }
         push(ctx, alt ? ` [Imagem: ${alt}] ` : ' [Imagem sem descrição] ');
       }
       return;
@@ -418,7 +433,8 @@
     if (node) walk(node, ctx);
     const text = finishText(ctx);
     return {
-      text, hasCode: ctx.hasCode, hasTable: ctx.hasTable, images: ctx.images, opaqueImages: ctx.opaqueImages, truncated: ctx.truncated,
+      text, hasCode: ctx.hasCode, hasTable: ctx.hasTable, images: ctx.images, opaqueImages: ctx.opaqueImages,
+      opaqueImageUrls: ctx.opaqueImageUrls, truncated: ctx.truncated,
     };
   }
 
@@ -835,6 +851,7 @@
         hasImages: !!(info.images && info.images.length),
         imageAlts: (info.images || []).filter(Boolean).slice(0, 10),
         needsImage: (info.opaqueImages || 0) > 0,
+        imageUrls: (info.opaqueImageUrls || []).slice(),
         inView: vp.inView,
         focused: vp.focused,
         _anchor: anchor,
@@ -1075,6 +1092,7 @@
             hasImages: t.images.length > 0,
             imageAlts: t.images.filter(Boolean).slice(0, 10),
             needsImage: t.opaqueImages > 0,
+            imageUrls: t.opaqueImageUrls.slice(),
             inView: vp.inView,
             focused: vp.focused,
             source: 'adapter:grupoa',
@@ -1103,12 +1121,14 @@
           const optionEls = group ? Array.from(group.querySelectorAll('.option-wrapper, [id^="option-"]'))
             .filter((el, i, arr) => !arr.some((other) => other !== el && containsDeep(other, el))) : [];
           let opaque = st.opaqueImages;
+          const urls = st.opaqueImageUrls.slice();
           const alts = st.images.filter(Boolean);
           const options = optionEls.map((el, i) => {
             const letterEl = el.querySelector('.letter-text');
             const bodyEl = el.querySelector('.question-option') || el.querySelector('.wrapper-html-renderer') || el;
             const t = extractText(bodyEl, { maxChars: 2000, exclude });
             opaque += t.opaqueImages;
+            t.opaqueImageUrls.forEach((u) => { if (urls.indexOf(u) < 0) urls.push(u); });
             const letter = clean(letterEl ? letterEl.textContent : '').toUpperCase();
             return { key: /^[A-J]$/.test(letter) ? letter : String.fromCharCode(65 + i), text: t.text.replace(/\n+/g, ' ').trim() };
           }).filter((o) => o.text);
@@ -1128,6 +1148,7 @@
             hasImages: st.images.length > 0,
             imageAlts: alts.slice(0, 10),
             needsImage: opaque > 0,
+            imageUrls: urls.slice(0, 6),
             inView: vp.inView,
             focused: vp.focused,
             source: 'adapter:grupoa',

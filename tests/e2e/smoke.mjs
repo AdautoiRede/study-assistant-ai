@@ -321,6 +321,24 @@ try {
   const paMsg = chatCalls().length > beforePa ? JSON.parse(chatCalls().at(-1).body).messages.at(-1).content : '';
   check('Plataforma A: enunciado do Desafio enviado, sem o editor nem "Detalhes da avaliação"', /proponha quais gêneros/.test(paMsg) && !/Detalhes da avaliação|Enviado em/.test(paMsg));
   await until(panel, () => document.getElementById('busy').hidden, null, { label: 'fim da análise do Desafio' });
+
+  // Exercício: "Incluir a imagem" baixa a imagem da questão (sem captura de tela).
+  // O pedido de permissão exige um clique real, por isso o painel vem para a frente.
+  await panel.evaluate(() => document.getElementById('btn-question').click());
+  await until(panel, () => document.querySelectorAll('.picker-items button').length === 2 && !document.getElementById('picker-list').hidden, null, { label: 'lista (exercício)' });
+  await panel.evaluate(() => document.querySelectorAll('.picker-items button')[1].click());
+  await until(panel, () => [...document.querySelectorAll('#notices button')].some((b) => b.textContent.startsWith('Incluir a imagem')), null, { label: 'aviso de imagem (exercício)' });
+  await panel.bringToFront();
+  const beforeImgQ = chatCalls().length;
+  const includeBtn = await panel.evaluateHandle(() => [...document.querySelectorAll('#notices button')].find((b) => b.textContent.startsWith('Incluir a imagem')));
+  await includeBtn.click();
+  for (let i = 0; i < 60 && chatCalls().length === beforeImgQ; i++) await sleep(150);
+  const imgBody = chatCalls().length > beforeImgQ ? JSON.parse(chatCalls().at(-1).body) : null;
+  const sentImgs = imgBody?.messages.at(-1).images || [];
+  check('Plataforma A: imagem da questão baixada e enviada sem captura de tela', sentImgs.length === 1 && sentImgs[0].length > 100, `${sentImgs.length} imagem(ns)`);
+  check('Plataforma A: prompt avisa que a imagem da questão foi anexada', /imagem da própria questão foi anexada/.test(imgBody?.messages.at(-1).content || ''));
+  await until(panel, () => document.getElementById('busy').hidden, null, { label: 'fim da análise com imagem' });
+  check('Plataforma A: prévia da imagem enviada no painel', await panel.evaluate(() => /Imagem\(ns\) da questão enviada/.test(document.getElementById('results').textContent)));
 } catch (err) {
   console.log('ERRO NO ROTEIRO:', err.message);
   results.push({ name: 'roteiro', ok: false });
