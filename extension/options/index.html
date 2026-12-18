@@ -54,6 +54,14 @@
         <label class="field"><span>Máx. caracteres da página</span><input id="opt-maxPageChars" type="number" min="2000" max="100000" step="1000"></label>
       </div>
       <p class="muted small">Modelos com raciocínio (ex.: GPT-5.x, Gemini) gastam parte dos tokens de saída "pensando": mantenha pelo menos 4096.</p>
+      <h3>Reserva e segunda opinião</h3>
+      <div class="grid-3">
+        <label class="field"><span>IA reserva (usada se a principal falhar)</span><select id="opt-fallbackProvider"></select></label>
+        <label class="field"><span>IA da segunda opinião</span><select id="opt-secondOpinionProvider"></select></label>
+      </div>
+      <label class="check"><input id="opt-autoSecondOpinion" type="checkbox"> Pedir segunda opinião automaticamente quando a confiança da resposta for baixa (custa uma chamada extra)</label>
+      <label class="check"><input id="opt-reuseHistory" type="checkbox"> Reaproveitar respostas do histórico quando a mesma questão for analisada de novo no mesmo modo (instantâneo e sem custo)</label>
+      <p class="muted small">Erros temporários (limite por minuto, servidor sobrecarregado) são repetidos automaticamente até 2 vezes antes de recorrer à IA reserva. A reserva e a segunda opinião usam o modelo configurado no cartão do respectivo provedor e precisam de chave salva (exceto Ollama).</p>
     </section>
 
     <section class="card">

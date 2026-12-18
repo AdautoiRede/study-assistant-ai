@@ -31,13 +31,17 @@ Extensão para o Google Chrome (Manifest V3) que lê a questão aberta numa plat
 | **Analisar página**: todas as questões e o texto visível | ✅ |
 | **Texto selecionado**: analisa o trecho que você selecionou | ✅ |
 | **Selecionar área**: você clica no bloco da questão (↑/↓ ajustam a seleção) | ✅ |
-| **Analisar imagem**: captura a área visível da aba e envia a um modelo multimodal | ✅ |
+| **Analisar imagem**: você clica na figura/gráfico e só essa parte da tela é enviada (ou a tela inteira) a um modelo multimodal | ✅ |
 | Tipos: múltipla escolha, múltiplas corretas, V/F, discursiva, programação, associação (listas suspensas) | ✅ |
 | Código-fonte (com indentação), tabelas, imagens sinalizadas, Shadow DOM, iframes e SPAs | ✅ |
 | Modos **Rápida**, **Detalhada** e **Aprendizado** | ✅ |
 | Perguntas complementares (chat sobre a análise) | ✅ |
 | Provedores: **Gemini, Claude, OpenAI, OpenRouter e Ollama (local)** | ✅ |
 | Histórico local com pesquisa, filtro por curso, exclusão e exportação (JSON/CSV) | ✅ |
+| **Flashcards para o Anki** a partir do histórico (frente = questão, verso = resposta + justificativa) | ✅ |
+| **Reaproveitar respostas**: a mesma questão no mesmo modo é respondida do histórico, na hora e sem custo | ✅ |
+| **Segunda opinião**: envia a questão a outra IA e diz se as duas concordam (automática quando a confiança é baixa, se ativado) | ✅ |
+| **Repetição automática** em erros temporários (429, 503…) e **IA reserva** se a principal falhar | ✅ |
 | Estimativa de tokens e custo por análise | ✅ |
 | Senha mestra opcional para as chaves (AES-GCM) | ✅ |
 | Proteção contra *prompt injection* e mascaramento de dados pessoais | ✅ |
@@ -194,31 +198,38 @@ study-assistant-ai/
 │   │   ├── analyzer.js             orquestra prompt → provedor → resposta → custo
 │   │   ├── response-parser.js      interpreta o JSON do modelo (tolerante a falhas)
 │   │   ├── markdown.js             renderizador Markdown seguro
-│   │   ├── history.js              histórico, pesquisa e exportação
+│   │   ├── history.js              histórico, pesquisa, exportação, Anki e reaproveitamento
+│   │   ├── compare.js              comparação da segunda opinião
+│   │   ├── image.js                recorte e redimensionamento da captura
 │   │   ├── pricing.js              tabela de preços e estimativa de custo
 │   │   ├── settings.js / secrets.js / crypto.js
 │   │   ├── page-data.js / format.js / dom.js
 │   │   └── ui.css                  tema claro/escuro
 │   └── icons/
 ├── examples/questoes-exemplo.html  página para validar a extensão
-├── tests/                          testes automatizados (node:test + jsdom)
-├── scripts/                        geração de ícones e servidor da página de exemplo
+├── tests/                          testes unitários (node:test + jsdom) e e2e/smoke.mjs (Chrome real)
+├── scripts/                        ícones, servidor de exemplo, verificação e empacotamento
 └── docs/ARQUITETURA.md
 ```
 
-**Dependências:** nenhuma em tempo de execução (JavaScript puro + APIs do Chrome). Para desenvolvimento: Node.js 20+ e `jsdom`, usado só nos testes.
+**Dependências:** nenhuma em tempo de execução (JavaScript puro + APIs do Chrome). Para desenvolvimento: Node.js 20+, `jsdom` (testes unitários) e `puppeteer` (teste no navegador).
 
 ---
 
-## 9. Testes automatizados
+## 9. Testes e scripts
 
 ```powershell
 cd study-assistant-ai
-npm install      # instala o jsdom (apenas para os testes)
-npm test
+npm install          # jsdom e puppeteer (apenas para desenvolvimento)
+npm test             # 135 testes unitários (~3 s)
+npm run check        # sintaxe, imports e arquivos citados no manifest/HTML
+npm run test:e2e     # 38 verificações num Chrome real, com IAs simuladas
+npm run package      # gera dist/study-assistant-ai-<versão>.zip
 ```
 
-São 114 testes, que cobrem: o extrator (incluindo a página de exemplo, marcação no estilo Moodle, Shadow DOM, estruturas "planas", texto corrido e mascaramento de dados pessoais), os prompts e a defesa contra injection, o parser de respostas (JSON cortado, chaves em português, etc.), os cinco provedores (formato das requisições, erros HTTP, tempo limite, cancelamento), o Markdown seguro (XSS), o histórico/CSV, os preços, as configurações, as chaves cifradas e o fluxo completo de análise com `fetch` simulado.
+Os **testes unitários** cobrem: o extrator (incluindo a página de exemplo, marcação no estilo Moodle, Shadow DOM, estruturas "planas", texto corrido e mascaramento de dados pessoais), os prompts e a defesa contra injection, o parser de respostas (JSON cortado, chaves em português, etc.), os cinco provedores (formato das requisições, erros HTTP, repetição automática, `Retry-After`, tempo limite, cancelamento), a IA reserva, a segunda opinião, o recorte de imagem, o reaproveitamento do histórico, os flashcards do Anki, o Markdown seguro (XSS), o histórico/CSV, os preços, as configurações, as chaves cifradas e o fluxo completo de análise com `fetch` simulado.
+
+O **teste no navegador** (`npm run test:e2e`) carrega a extensão num Chrome de testes, simula o Ollama e a API da OpenAI num servidor local e percorre: configurações, análise, reaproveitamento do histórico, pergunta complementar, segunda opinião, repetição + IA reserva, histórico, a página de exemplo (11 + 1 questões), a seleção de área e a seleção para imagem. Se o Chrome de testes não estiver instalado: `npx puppeteer browsers install chrome`.
 
 ---
 
@@ -232,7 +243,8 @@ São 114 testes, que cobrem: o extrator (incluindo a página de exemplo, marcaç
 | Nenhuma questão detectada | Use **Texto selecionado** ou **Selecionar área** |
 | Questão dentro de um iframe de outro domínio | Autorize o domínio do iframe ou use **Selecionar área** dentro dele |
 | Erro 404 / modelo não encontrado | Clique em **↻ Buscar modelos** e escolha um modelo disponível |
-| Erro 429 | Limite do plano (comum no Gemini gratuito): aguarde ou troque de provedor |
+| Erro 429 | Limite do plano (comum no Gemini gratuito). A extensão já repete sozinha quando a espera é curta; configure uma **IA reserva** em Configurações → Geração para trocar automaticamente |
+| Resposta antiga aparecendo | É o reaproveitamento do histórico: clique em **Analisar novamente** ou desative a opção em Configurações → Geração |
 | "Resposta cortada pelo limite de tokens" | Aumente "Máx. tokens de saída" ou analise menos questões por vez |
 | Ollama: erro 403 | Defina `OLLAMA_ORIGINS=chrome-extension://*` e reinicie o Ollama |
 | "O modelo não retornou o formato estruturado" | Comum em modelos locais pequenos: a resposta é exibida como texto. Tente um modelo maior |
@@ -242,5 +254,5 @@ São 114 testes, que cobrem: o extrator (incluindo a página de exemplo, marcaç
 ## 11. Roteiro (próximas fases)
 
 - **Fase 2 (evolução):** detecção específica para Moodle, Canvas, Blackboard e Google Forms; respostas em streaming.
-- **Fase 3 (multimodalidade):** recortar a captura na área selecionada; envio das imagens da própria questão; OCR local opcional.
+- **Fase 3 (multimodalidade):** envio das imagens da própria questão (além da captura recortada, já disponível); OCR local opcional.
 - **Fase 4 (base de conhecimento / RAG):** importação de PDFs, apostilas e slides, com embeddings guardados localmente no navegador (IndexedDB, sem backend) ou num backend opcional em Python/FastAPI com ChromaDB. As respostas passariam a citar o material do curso e a organizar tudo por curso e disciplina. Veja o plano em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md#6-fase-4--base-de-conhecimento-rag).

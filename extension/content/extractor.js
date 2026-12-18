@@ -1047,6 +1047,11 @@
       imageCount: t.images.length,
       rect,
       dpr: (doc.defaultView && doc.defaultView.devicePixelRatio) || 1,
+      // tamanho da janela e se é o frame principal: necessários para recortar a captura de tela
+      viewport: doc.defaultView ? { width: doc.defaultView.innerWidth, height: doc.defaultView.innerHeight } : null,
+      isTop: (function () {
+        try { return !!doc.defaultView && doc.defaultView.top === doc.defaultView; } catch (_) { return false; }
+      })(),
       tag: String(el.tagName || '').toLowerCase(),
     };
     if (o.redact) {

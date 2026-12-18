@@ -124,3 +124,11 @@ main { flex: 1; padding: 12px; }
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+
+/* Segunda opinião */
+.row-actions { display: flex; gap: 6px; justify-content: flex-start; margin-top: 4px; }
+.row-actions button { font-size: 12px; padding: 4px 10px; }
+.second-opinion { display: flex; flex-direction: column; gap: 8px; }
+.second-opinion:empty { display: none; }
+.second-details > summary { cursor: pointer; font-size: 12px; color: var(--muted, inherit); margin: 4px 0; }
+.second-details > .card { margin-top: 8px; }

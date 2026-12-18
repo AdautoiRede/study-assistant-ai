@@ -86,7 +86,10 @@ export function buildHistoryEntries({ result, input, meta = {} }) {
 
   const n = parsed.questions.length;
   return parsed.questions.map((aq, i) => {
-    const src = source.find((q) => q.number && String(q.number) === String(aq.number)) || source[i] || null;
+    const byNumber = source.find((q) => q.number && String(q.number) === String(aq.number));
+    const src = byNumber || source[i] || null;
+    // Só grava a impressão digital quando a associação questão↔resposta é confiável
+    const reliable = !!byNumber || source.length === n;
     const question = src
       ? pickQuestion(src)
       : { number: aq.number, type: aq.type, statement: aq.summary, options: [] };
@@ -94,7 +97,7 @@ export function buildHistoryEntries({ result, input, meta = {} }) {
     return {
       ...base,
       id: newId(),
-      fingerprint: src ? questionFingerprint(src) : null,
+      fingerprint: src && reliable ? questionFingerprint(src) : null,
       analysis: aq, // análise completa, para reaproveitar e para a segunda opinião
       question,
       answer: {

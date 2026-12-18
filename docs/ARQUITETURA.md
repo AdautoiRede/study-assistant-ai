@@ -64,11 +64,19 @@
 
 | Chave (`chrome.storage`) | Área | Conteúdo |
 |---|---|---|
-| `saa:settings` | local | provedor, modelos, modo, tema, limites, preços personalizados |
+| `saa:settings` | local | provedor, modelos, modo, tema, limites, preços personalizados, IA reserva, IA da segunda opinião |
 | `saa:secrets` | local | chaves de API (texto simples ou `{iv, ct}` cifrado) |
-| `saa:history` | local | até N análises (padrão 500), sem imagens |
+| `saa:history` | local | até N análises (padrão 500), sem imagens; cada uma guarda a análise completa e a impressão digital da questão |
 | `saa:sessionKey` | session | chave AES derivada da senha mestra (somente memória) |
 | `saa:pendingAction` | session | ação vinda do menu de contexto ou do atalho |
+
+## 5.1 Resiliência, reaproveitamento e segunda opinião
+
+- **Repetição automática** (`providers/index.js`): os erros 408, 429, 5xx e 529, e as falhas de rede (exceto no Ollama, onde normalmente indicam o serviço desligado), são repetidos até 2 vezes com espera exponencial (1,5 s e 3 s). A espera respeita `Retry-After` e o `retryDelay` do Gemini. Se o servidor pedir mais de 30 s (cota diária esgotada), a extensão não espera e desiste na hora.
+- **IA reserva** (`analyzer.js → completeWithFallback`): se o provedor principal ainda falhar, a mesma requisição vai para o provedor reserva configurado. Isso não acontece quando o usuário cancela. O painel mostra qual IA respondeu e por quê.
+- **Reaproveitamento** (`history.js`): `questionFingerprint` normaliza o enunciado e as alternativas (sem acentos, pontuação nem numeração) e calcula um FNV-1a de 64 bits mais o tamanho. Uma questão única com a mesma impressão digital, analisada no mesmo modo, é respondida do histórico sem chamar a IA. A conversa é recriada para que as perguntas complementares continuem funcionando. Imagens e análises de página inteira nunca são reaproveitadas.
+- **Segunda opinião** (`compare.js`): reenvia a mesma entrada a outra IA e compara as alternativas questão a questão, primeiro pelo número e depois pela posição. Questões sem alternativas aparecem como "não comparáveis". O resultado não é gravado no histórico.
+- **Recorte da imagem** (`image.js`): o seletor de área informa o retângulo do elemento, o tamanho da janela e se está no frame principal. A escala é deduzida da largura da captura em relação à janela, o que já cobre o zoom e as telas de alta densidade. Em iframes, o retângulo é relativo ao frame, então a tela inteira é enviada com um aviso.
 
 ## 6. Fase 4 — Base de conhecimento (RAG)
 

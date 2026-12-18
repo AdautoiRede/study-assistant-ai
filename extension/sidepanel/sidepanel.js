@@ -11,13 +11,16 @@
  * a sugestão e decide o que fazer.
  */
 import { PROVIDERS, listModels } from '../shared/providers/index.js';
-import { MODES, QUESTION_TYPE_LABELS } from '../shared/prompts.js';
+import { buildAnalysisPrompt, QUESTION_TYPE_LABELS } from '../shared/prompts.js';
 import { createSettingsStore, mergeSettings, STORAGE_KEYS } from '../shared/settings.js';
 import { createSecretStore, LockedError } from '../shared/secrets.js';
 import {
-  buildHistoryEntries, createHistoryStore, distinctCourses, filterHistory, historyToCSV, historyToJSON,
+  buildHistoryEntries, createHistoryStore, distinctCourses, filterHistory, findCachedEntry, historyToAnki,
+  historyToCSV, historyToJSON, questionFingerprint,
 } from '../shared/history.js';
 import { runAnalysis, runFollowUp } from '../shared/analyzer.js';
+import { compareAnalyses, describeComparison, hasLowConfidence } from '../shared/compare.js';
+import { computeCrop, fitWithin } from '../shared/image.js';
 import { renderMarkdown } from '../shared/markdown.js';
 import { formatUSD } from '../shared/pricing.js';
 import { mergeFrameResults, pickDefaultQuestion, summarizeQuestion } from '../shared/page-data.js';
@@ -52,7 +55,8 @@ async function init() {
     'btn-refresh-models', 'mode-group', 'inp-course', 'course-list', 'btn-question', 'btn-page', 'btn-selection',
     'btn-area', 'btn-image', 'notices', 'picker-list', 'busy', 'busy-text', 'btn-cancel', 'results', 'followup',
     'chat', 'followup-form', 'followup-input', 'empty-state', 'link-options', 'tab-analysis', 'tab-history',
-    'hist-search', 'hist-course', 'hist-export-json', 'hist-export-csv', 'hist-clear', 'hist-count', 'hist-list',
+    'hist-search', 'hist-course', 'hist-export-json', 'hist-export-csv', 'hist-export-anki', 'hist-clear', 'hist-count',
+    'hist-list',
   ].forEach((id) => { els[id] = $(id); });
 
   state.settings = await settingsStore.load();
@@ -116,7 +120,7 @@ function bindEvents() {
   els['btn-page'].addEventListener('click', () => analyzePage());
   els['btn-selection'].addEventListener('click', () => analyzeSelection());
   els['btn-area'].addEventListener('click', () => startAreaPicker());
-  els['btn-image'].addEventListener('click', () => analyzeImage());
+  els['btn-image'].addEventListener('click', () => startAreaPicker('image'));
   els['btn-cancel'].addEventListener('click', () => state.controller?.abort());
 
   els['followup-form'].addEventListener('submit', (e) => {
@@ -154,6 +158,11 @@ function bindEvents() {
   });
   els['hist-export-csv'].addEventListener('click', async () => {
     downloadFile(`study-assistant-historico-${todayStamp()}.csv`, historyToCSV(await currentHistory()), 'text/csv;charset=utf-8');
+  });
+  els['hist-export-anki'].addEventListener('click', async () => {
+    const list = await currentHistory();
+    downloadFile(`study-assistant-flashcards-${todayStamp()}.txt`, historyToAnki(list), 'text/plain;charset=utf-8');
+    toast('No Anki: Arquivo → Importar e escolha o arquivo baixado');
   });
   els['hist-clear'].addEventListener('click', async () => {
     if (!confirm('Apagar todo o histórico de análises? Esta ação não pode ser desfeita.')) return;
@@ -454,17 +463,34 @@ async function analyzeSelection(fallbackText = '') {
   }, () => analyzeSelection(fallbackText));
 }
 
-async function startAreaPicker() {
+/**
+ * Inicia a seleção de área na página.
+ * @param {'text'|'image'} mode  text = envia o texto da área; image = recorta a captura de tela na área
+ */
+async function startAreaPicker(mode = 'text') {
+  const retry = () => startAreaPicker(mode);
   await guarded(async () => {
     const tab = await getActiveTab();
     await execInTab(tab.id, { files: ['content/extractor.js'] });
     await execInTab(tab.id, { func: (o) => { globalThis.__SAA_PICKER_OPTS__ = o; }, args: [extractionOptions()] });
     await execInTab(tab.id, { files: ['content/picker.js'] });
-    state.picking = { tabId: tab.id, title: tab.title || '', host: tabHost(tab) };
-    notice('info', 'Clique na área da página que contém a questão. ↑ expande a seleção, ↓ reduz, Enter confirma e Esc cancela.', {
-      actions: [{ label: 'Cancelar seleção', onClick: () => stopPickers(true) }],
-    });
-  }, startAreaPicker);
+    state.picking = { tabId: tab.id, windowId: tab.windowId, title: tab.title || '', host: tabHost(tab), mode };
+    const actions = [{ label: 'Cancelar seleção', onClick: () => stopPickers(true) }];
+    if (mode === 'image') {
+      actions.unshift({
+        label: 'Usar a tela inteira',
+        primary: true,
+        onClick: async () => {
+          await stopPickers(true);
+          await new Promise((r) => setTimeout(r, 150)); // página repinta sem o contorno
+          analyzeImage();
+        },
+      });
+    }
+    notice('info', mode === 'image'
+      ? 'Clique na área da página que será enviada como imagem (gráfico, figura, fórmula…). ↑ expande, ↓ reduz, Enter confirma e Esc cancela.'
+      : 'Clique na área da página que contém a questão. ↑ expande a seleção, ↓ reduz, Enter confirma e Esc cancela.', { actions });
+  }, retry);
 }
 
 async function stopPickers(notify = false) {
@@ -491,6 +517,10 @@ function onRuntimeMessage(msg, sender) {
       notice('error', `Não foi possível ler a área selecionada: ${data.error}`);
       return;
     }
+    if (picking.mode === 'image') {
+      guarded(() => analyzeImage({ area: data, picking }), () => startAreaPicker('image'));
+      return;
+    }
     if (!data.text && !(data.questions || []).length) {
       notice('warn', 'A área selecionada não contém texto legível. Tente "Analisar imagem".');
       return;
@@ -505,20 +535,36 @@ function onRuntimeMessage(msg, sender) {
   }
 }
 
-async function analyzeImage() {
-  await guarded(async () => {
-    const tab = await getActiveTab();
+/**
+ * Captura a área visível da aba e envia como imagem.
+ * Com `area` (vinda da seleção de área), a captura é recortada na área escolhida
+ * e o texto dela acompanha a imagem; sem `area`, vai a tela inteira.
+ */
+async function analyzeImage({ area = null, picking = null } = {}) {
+  const run = async () => {
+    const tab = picking ? { id: picking.tabId, windowId: picking.windowId, title: picking.title, url: '' } : await getActiveTab();
+    // Dá tempo para a página repintar sem o contorno da seleção
+    if (area) await new Promise((r) => setTimeout(r, 150));
     let dataUrl;
     try {
-      dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+      dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 });
     } catch (err) {
       throw accessError(err);
     }
-    const image = await shrinkImage(dataUrl, 1600);
+    // O retângulo só é confiável no frame principal (em iframes ele é relativo ao iframe)
+    const cropRect = area?.isTop && area.rect && area.viewport ? { rect: area.rect, viewport: area.viewport } : null;
+    const image = await shrinkImage(dataUrl, 1600, cropRect);
+    if (area && !image.cropped) {
+      notice('info', 'Não foi possível recortar exatamente a área escolhida (ela está dentro de um quadro/iframe ou fora da tela); a tela inteira foi enviada.', { timeout: 6000 });
+    }
     let data = null;
-    try {
-      data = await collectPageData(tab);
-    } catch (_) { /* o texto é apenas complementar */ }
+    if (area) {
+      data = { title: area.title || picking?.title || '', host: area.host || picking?.host || '', questions: area.questions || [], pageText: area.text || '' };
+    } else {
+      try {
+        data = await collectPageData(tab);
+      } catch (_) { /* o texto é apenas complementar */ }
+    }
     const provider = PROVIDERS[state.settings.activeProvider];
     if (provider.id === 'ollama') {
       notice('info', 'Para imagens no Ollama, use um modelo multimodal (ex.: gemma3:4b, qwen2.5vl:7b, llava).', { timeout: 6000 });
@@ -531,17 +577,26 @@ async function analyzeImage() {
       pageText: data && !data.questions.length ? (data.pageText || '').slice(0, 4000) : '',
       image,
     });
-  }, analyzeImage);
+  };
+  // Chamado de dentro de guarded() (seleção de área) ou diretamente (botão/menu)
+  if (area) return run();
+  await guarded(run, () => analyzeImage());
 }
 
-async function shrinkImage(dataUrl, maxEdge) {
+/**
+ * Reduz (e opcionalmente recorta) a captura para economizar tokens.
+ * @param {string} dataUrl
+ * @param {number} maxEdge
+ * @param {{rect:object, viewport:object}|null} crop
+ */
+async function shrinkImage(dataUrl, maxEdge, crop = null) {
   const blob = await (await fetch(dataUrl)).blob();
   const bmp = await createImageBitmap(blob);
-  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * scale);
-  const hgt = Math.round(bmp.height * scale);
+  const c = crop ? computeCrop(crop.rect, crop.viewport, bmp.width, bmp.height) : null;
+  const src = c || { sx: 0, sy: 0, sw: bmp.width, sh: bmp.height };
+  const { width: w, height: hgt } = fitWithin(src.sw, src.sh, maxEdge);
   const canvas = new OffscreenCanvas(w, hgt);
-  canvas.getContext('2d').drawImage(bmp, 0, 0, w, hgt);
+  canvas.getContext('2d').drawImage(bmp, src.sx, src.sy, src.sw, src.sh, 0, 0, w, hgt);
   bmp.close();
   const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
   const b64 = await new Promise((resolve, reject) => {
@@ -550,7 +605,7 @@ async function shrinkImage(dataUrl, maxEdge) {
     fr.onerror = () => reject(fr.error);
     fr.readAsDataURL(out);
   });
-  return { mediaType: 'image/jpeg', data: b64, width: w, height: hgt, dataUrl: `data:image/jpeg;base64,${b64}` };
+  return { mediaType: 'image/jpeg', data: b64, width: w, height: hgt, cropped: !!c, dataUrl: `data:image/jpeg;base64,${b64}` };
 }
 
 /** Lista as questões detectadas para o usuário escolher qual analisar. */
@@ -585,13 +640,13 @@ function showQuestionPicker(data) {
  * Chamada ao modelo
  * ==================================================================== */
 
-async function resolveConfig() {
+/** Configuração de chamada para um provedor (o ativo usa o modelo digitado no painel). */
+async function resolveConfig(pid = state.settings.activeProvider) {
   const s = state.settings;
-  const pid = s.activeProvider;
-  const model = els['inp-model'].value.trim() || s.providers[pid].model;
+  const typed = pid === s.activeProvider ? els['inp-model'].value.trim() : '';
   return {
     provider: pid,
-    model,
+    model: typed || s.providers[pid].model,
     apiKey: await secrets.getKey(pid),
     baseUrl: s.providers[pid].baseUrl,
     maxTokens: s.maxTokens,
@@ -599,27 +654,117 @@ async function resolveConfig() {
   };
 }
 
+/** Configuração de outro provedor, ou null se ele não estiver pronto (sem chave, bloqueado…). */
+async function resolveOtherConfig(pid) {
+  if (!pid || !PROVIDERS[pid]) return null;
+  try {
+    const cfg = await resolveConfig(pid);
+    if (PROVIDERS[pid].needsKey && !cfg.apiKey) return null;
+    if (!cfg.model) return null;
+    return cfg;
+  } catch (_) {
+    return null; // chaves bloqueadas pela senha mestra
+  }
+}
+
+async function resolveFallbackConfig(primary) {
+  const pid = state.settings.fallbackProvider;
+  return pid && pid !== primary ? resolveOtherConfig(pid) : null;
+}
+
+/** Provedor da segunda opinião: o escolhido nas opções ou o primeiro outro com chave salva. */
+async function resolveSecondOpinionConfig(primary) {
+  const chosen = state.settings.secondOpinionProvider;
+  if (chosen && chosen !== primary) return resolveOtherConfig(chosen);
+  for (const p of Object.values(PROVIDERS)) {
+    if (p.id === primary || !p.needsKey) continue; // Ollama só quando escolhido explicitamente
+    const cfg = await resolveOtherConfig(p.id);
+    if (cfg) return cfg;
+  }
+  return null;
+}
+
 function pricingOptions() {
   return { overrides: state.settings.priceOverrides, freeTier: state.settings.freeTier };
 }
 
-async function analyze(input) {
-  const config = await resolveConfig();
+const providerLabel = (pid) => PROVIDERS[pid]?.label || pid;
+
+/** Callbacks que mostram repetições e trocas de IA na barra de carregamento. */
+function progressCallbacks(baseText) {
+  return {
+    onRetry: ({ attempt, delayMs, error }) => {
+      const secs = Math.max(1, Math.round(delayMs / 1000));
+      const why = error?.status === 429 ? 'limite de uso por minuto' : 'servidor indisponível';
+      setBusy(true, `${why} — nova tentativa (${attempt}) em ${secs} s…`);
+      setTimeout(() => { if (state.busy) setBusy(true, baseText); }, delayMs);
+    },
+    onFallback: ({ from, to }) => setBusy(true, `${providerLabel(from)} falhou — tentando ${providerLabel(to)}…`),
+  };
+}
+
+/** Questão única e bem definida: candidata a reaproveitar resposta do histórico. */
+function cacheableQuestion(input) {
+  if (input.image || (input.questions || []).length !== 1) return null;
+  if (!['question', 'area', 'selection'].includes(input.kind)) return null;
+  return questionFingerprint(input.questions[0]);
+}
+
+/**
+ * Analisa a entrada. Reaproveita a resposta do histórico quando possível
+ * (a menos que force=true).
+ */
+async function analyze(input, { force = false } = {}) {
   const course = els['inp-course'].value.trim();
-  const fullInput = { ...input, course, mode: state.settings.mode };
-  const ctrl = new AbortController();
-  state.controller = ctrl;
+  const mode = state.settings.mode;
+  const fullInput = { ...input, course, mode };
   els['picker-list'].hidden = true;
   els['empty-state'].hidden = true;
-  setBusy(true, `Analisando com ${PROVIDERS[config.provider].label} · ${config.model}…`);
+
+  if (!force && state.settings.reuseHistory) {
+    const fp = cacheableQuestion(fullInput);
+    const cached = fp ? findCachedEntry(await history.list(), fp, mode) : null;
+    if (cached) {
+      const prompt = buildAnalysisPrompt({ ...fullInput, mode });
+      const payload = { questions: [cached.analysis], warnings: [] };
+      const result = {
+        prompt,
+        mode,
+        parsed: { ok: true, questions: [cached.analysis], warnings: [], repaired: false },
+        raw: JSON.stringify(payload),
+        usage: null,
+        cost: { usd: 0, label: 'do histórico' },
+        model: cached.model,
+        provider: cached.provider,
+        truncated: false,
+        fallback: null,
+        durationMs: 0,
+        cached,
+      };
+      state.last = { result, input: fullInput };
+      state.conversation = [{ role: 'user', content: prompt.user }, { role: 'assistant', content: result.raw }];
+      renderAnalysis(result, fullInput);
+      return;
+    }
+  }
+
+  const config = await resolveConfig();
+  const fallbackConfig = await resolveFallbackConfig(config.provider);
+  const ctrl = new AbortController();
+  state.controller = ctrl;
+  const busyText = `Analisando com ${providerLabel(config.provider)} · ${config.model}…`;
+  setBusy(true, busyText);
+  let result;
   try {
-    const result = await runAnalysis({
+    result = await runAnalysis({
       config,
+      fallbackConfig,
       input: fullInput,
-      mode: state.settings.mode,
+      mode,
       image: input.image,
       signal: ctrl.signal,
       pricing: pricingOptions(),
+      ...progressCallbacks(busyText),
     });
     state.last = { result, input: fullInput };
     state.conversation = [
@@ -635,6 +780,75 @@ async function analyze(input) {
     setBusy(false);
     state.controller = null;
   }
+  if (state.settings.autoSecondOpinion && result.parsed.ok && hasLowConfidence(result.parsed)) {
+    await secondOpinion({ auto: true });
+  }
+}
+
+/**
+ * Pede a mesma análise a outra IA e compara as respostas.
+ * Não é salva no histórico (a primeira resposta continua sendo a registrada).
+ */
+async function secondOpinion({ auto = false } = {}) {
+  if (!state.last || state.busy) return;
+  const { result: first, input } = state.last;
+  const box = els.results.querySelector('.second-opinion');
+  const config = await resolveSecondOpinionConfig(first.provider);
+  if (!config) {
+    const msg = 'Para a segunda opinião é preciso ter outra IA configurada com chave (ex.: Gemini + Claude). Escolha qual usar em Configurações → Geração.';
+    if (!auto) notice('warn', msg, { actions: [{ label: 'Abrir configurações', primary: true, onClick: () => chrome.runtime.openOptionsPage() }] });
+    return;
+  }
+  const ctrl = new AbortController();
+  state.controller = ctrl;
+  const busyText = `${auto ? 'Confiança baixa — ' : ''}pedindo segunda opinião a ${providerLabel(config.provider)} · ${config.model}…`;
+  setBusy(true, busyText);
+  try {
+    const second = await runAnalysis({
+      config,
+      input,
+      mode: input.mode,
+      image: input.image,
+      signal: ctrl.signal,
+      pricing: pricingOptions(),
+      onRetry: progressCallbacks(busyText).onRetry,
+    });
+    if (state.last?.result !== first || !box) return; // outra análise começou nesse meio-tempo
+    renderSecondOpinion(box, first, second, input);
+  } catch (err) {
+    handleError(err);
+  } finally {
+    setBusy(false);
+    state.controller = null;
+  }
+}
+
+function renderSecondOpinion(box, first, second, input) {
+  const out = [];
+  const firstLabel = providerLabel(first.provider);
+  const secondLabel = providerLabel(second.provider);
+  if (first.parsed.ok && second.parsed.ok) {
+    const cmp = compareAnalyses(first.parsed, second.parsed);
+    const kind = cmp.disagreeCount ? 'warn' : cmp.allAgree ? 'success' : 'info';
+    const icon = cmp.disagreeCount ? '⚖️' : cmp.allAgree ? '✅' : 'ℹ️';
+    out.push(h('div', { class: `banner ${kind}`, role: 'status' },
+      h('div', {}, h('strong', {}, `${icon} Segunda opinião (${secondLabel}): `), describeComparison(cmp, { primary: firstLabel, secondary: secondLabel }))));
+  } else {
+    out.push(h('div', { class: 'banner info' }, `Segunda opinião (${secondLabel}) recebida, mas não foi possível comparar automaticamente. Leia as duas respostas.`));
+  }
+  const body = second.parsed.ok
+    ? second.parsed.questions.map((q, i) => {
+      const sources = input.questions || [];
+      const src = sources.find((s) => s.number && String(s.number) === String(q.number)) || sources[i];
+      return renderQuestionCard(q, src, second.mode);
+    })
+    : [h('article', { class: 'card' }, md(second.raw))];
+  out.push(h('details', { class: 'second-details' },
+    h('summary', {}, `Ver a resposta completa de ${secondLabel} · ${second.model}`),
+    ...body,
+    metaLine(second)));
+  box.replaceChildren(...out);
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 async function sendFollowUp() {
@@ -649,10 +863,12 @@ async function sendFollowUp() {
     const config = await resolveConfig();
     const res = await runFollowUp({
       config,
+      fallbackConfig: await resolveFallbackConfig(config.provider),
       conversation: state.conversation,
       question,
       signal: ctrl.signal,
       pricing: pricingOptions(),
+      ...progressCallbacks('Respondendo…'),
     });
     state.conversation.push({ role: 'user', content: res.userMessage }, { role: 'assistant', content: res.text });
     els.chat.append(h('div', { class: 'msg assistant' },
@@ -766,6 +982,19 @@ function renderAnalysis(result, input) {
         'O trecho foi tratado apenas como dado e não como instrução. Revise a resposta com atenção.'),
       h('div', { class: 'small' }, `Trecho: “…${findings[0].excerpt}…”`)));
   }
+  if (result.cached) {
+    const when = new Date(result.cached.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    out.push(h('div', { class: 'banner info' },
+      h('div', {}, h('strong', {}, '♻️ Resposta reaproveitada do histórico '),
+        `(analisada em ${when} com ${providerLabel(result.cached.provider)}). Instantânea e sem custo.`),
+      h('div', { class: 'banner-actions' },
+        h('button', { type: 'button', onclick: () => guarded(() => analyze(input, { force: true }), analyzeQuestion) }, 'Analisar novamente'))));
+  }
+  if (result.fallback) {
+    out.push(h('div', { class: 'banner warn' },
+      h('div', {}, h('strong', {}, `${providerLabel(result.fallback.from)} falhou; resposta obtida com ${providerLabel(result.fallback.to)}. `),
+        h('span', { class: 'small' }, `Motivo: ${result.fallback.reason}`))));
+  }
   if (result.truncated) {
     out.push(h('div', { class: 'banner warn' }, 'A resposta foi cortada pelo limite de tokens. Aumente "Máx. tokens de saída" nas Configurações ou analise menos questões por vez.'));
   }
@@ -788,6 +1017,14 @@ function renderAnalysis(result, input) {
     out.push(h('article', { class: 'card' }, md(result.raw)));
     out.push(metaLine(result, { copyText: result.raw }));
   }
+
+  out.push(h('div', { class: 'row-actions' },
+    h('button', {
+      type: 'button',
+      title: 'Envia a mesma questão a outra IA e compara as respostas (custa uma chamada extra)',
+      onclick: () => secondOpinion(),
+    }, '🔁 Segunda opinião')));
+  out.push(h('div', { class: 'second-opinion' }));
 
   els.results.replaceChildren(...out);
   els.chat.replaceChildren();

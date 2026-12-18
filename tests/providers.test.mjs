@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { PROVIDERS, complete, listModels } from '../extension/shared/providers/index.js';
+import { parseRetryAfter } from '../extension/shared/providers/http.js';
 import { fakeFetch } from './helpers.mjs';
 
 const req = {
@@ -119,7 +120,7 @@ describe('complete()', () => {
     const cases = [[401, /Chave de API inválida/], [429, /Limite de uso/], [404, /Buscar modelos/], [503, /problemas/]];
     for (const [status, re] of cases) {
       const f = fakeFetch(() => ({ status, body: { error: { message: 'detalhe do servidor' } } }));
-      await assert.rejects(complete({ provider: 'openai', model: 'x', apiKey: 'k' }, req, { fetchImpl: f }), (err) => {
+      await assert.rejects(complete({ provider: 'openai', model: 'x', apiKey: 'k' }, req, { fetchImpl: f, retries: 0 }), (err) => {
         assert.match(err.message, re);
         assert.equal(err.status, status);
         assert.match(err.message, /detalhe do servidor/);
@@ -140,7 +141,7 @@ describe('complete()', () => {
 
   test('falha de rede', async () => {
     const broken = async () => { throw new TypeError('Failed to fetch'); };
-    await assert.rejects(complete({ provider: 'gemini', model: 'x', apiKey: 'k' }, req, { fetchImpl: broken }), (err) => err.code === 'network');
+    await assert.rejects(complete({ provider: 'gemini', model: 'x', apiKey: 'k' }, req, { fetchImpl: broken, retries: 0 }), (err) => err.code === 'network');
   });
 
   test('cancelamento pelo usuário', async () => {
@@ -158,6 +159,89 @@ describe('complete()', () => {
       init.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
     });
     await assert.rejects(complete({ provider: 'openai', model: 'x', apiKey: 'k' }, req, { fetchImpl: slow, timeoutMs: 20 }), (err) => err.code === 'timeout');
+  });
+});
+
+describe('repetição automática', () => {
+  const okBody = { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] };
+  const cfg = { provider: 'openai', model: 'x', apiKey: 'k' };
+
+  function recorder() {
+    const waits = [];
+    const sleep = async (ms) => { waits.push(ms); };
+    return { waits, sleep };
+  }
+
+  test('repete em 429/503 com espera crescente e avisa a interface', async () => {
+    const f = fakeFetch((url, init, n) => (n < 3 ? { status: n === 1 ? 429 : 503, body: {} } : { body: okBody }));
+    const { waits, sleep } = recorder();
+    const events = [];
+    const r = await complete(cfg, req, { fetchImpl: f, sleep, retryBaseMs: 100, onRetry: (e) => events.push(e.attempt) });
+    assert.equal(r.text, 'ok');
+    assert.equal(f.calls.length, 3);
+    assert.deepEqual(waits, [100, 200]);
+    assert.deepEqual(events, [1, 2]);
+  });
+
+  test('desiste após o número máximo de tentativas', async () => {
+    const f = fakeFetch(() => ({ status: 503, body: {} }));
+    const { sleep } = recorder();
+    await assert.rejects(complete(cfg, req, { fetchImpl: f, sleep, retries: 2 }), (err) => err.status === 503);
+    assert.equal(f.calls.length, 3);
+  });
+
+  test('não repete erros definitivos (401, 400)', async () => {
+    for (const status of [400, 401]) {
+      const f = fakeFetch(() => ({ status, body: {} }));
+      const { sleep } = recorder();
+      await assert.rejects(complete(cfg, req, { fetchImpl: f, sleep }));
+      assert.equal(f.calls.length, 1);
+    }
+  });
+
+  test('respeita Retry-After e o retryDelay do Gemini', async () => {
+    const f = fakeFetch((url, init, n) => (n === 1 ? { status: 429, body: {}, headers: { 'retry-after': '3' } } : { body: okBody }));
+    const a = recorder();
+    await complete(cfg, req, { fetchImpl: f, sleep: a.sleep });
+    assert.deepEqual(a.waits, [3000]);
+
+    const gemOk = { candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] };
+    const quota = { error: { code: 429, message: 'quota', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '7s' }] } };
+    const g = fakeFetch((url, init, n) => (n === 1 ? { status: 429, body: quota } : { body: gemOk }));
+    const b = recorder();
+    await complete({ provider: 'gemini', model: 'x', apiKey: 'k' }, req, { fetchImpl: g, sleep: b.sleep });
+    assert.deepEqual(b.waits, [7000]);
+  });
+
+  test('não espera quando o servidor pede mais que o limite (cota diária esgotada)', async () => {
+    const f = fakeFetch(() => ({ status: 429, body: {}, headers: { 'retry-after': '3600' } }));
+    const { waits, sleep } = recorder();
+    await assert.rejects(complete(cfg, req, { fetchImpl: f, sleep }), (err) => err.retryAfterMs === 3600000);
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(waits, []);
+  });
+
+  test('falha de rede: repete na nuvem, mas não no Ollama (provavelmente desligado)', async () => {
+    let n = 0;
+    const broken = async () => { n++; throw new TypeError('Failed to fetch'); };
+    const { sleep } = recorder();
+    await assert.rejects(complete(cfg, req, { fetchImpl: broken, sleep }));
+    assert.equal(n, 3);
+    n = 0;
+    await assert.rejects(complete({ provider: 'ollama', model: 'x' }, req, { fetchImpl: broken, sleep }));
+    assert.equal(n, 1);
+  });
+});
+
+describe('parseRetryAfter', () => {
+  test('segundos, data HTTP e retryDelay', () => {
+    assert.equal(parseRetryAfter('5'), 5000);
+    assert.equal(parseRetryAfter(null, { error: { details: [{ retryDelay: '1.5s' }] } }), 1500);
+    const future = new Date(Date.now() + 10000).toUTCString();
+    const ms = parseRetryAfter(future);
+    assert.ok(ms > 8000 && ms <= 10000, String(ms));
+    assert.equal(parseRetryAfter(null, {}), null);
+    assert.equal(parseRetryAfter('lixo'), null);
   });
 });
 

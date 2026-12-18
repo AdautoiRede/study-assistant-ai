@@ -53,7 +53,7 @@ export function fakeFetch(handler) {
     calls.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
     const r = await handler(url, init, calls.length);
     const body = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
-    return new Response(body, { status: r.status || 200, headers: { 'content-type': 'application/json' } });
+    return new Response(body, { status: r.status || 200, headers: { 'content-type': 'application/json', ...(r.headers || {}) } });
   };
   fn.calls = calls;
   return fn;

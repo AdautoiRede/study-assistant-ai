@@ -58,6 +58,10 @@ async function init() {
   $('opt-temperature').addEventListener('change', (e) => save({ temperature: e.target.value === '' ? null : Number(e.target.value) }));
   bindCheck('opt-redactPII', 'redactPII');
   bindCheck('opt-saveHistory', 'saveHistory');
+  bindCheck('opt-autoSecondOpinion', 'autoSecondOpinion');
+  bindCheck('opt-reuseHistory', 'reuseHistory');
+  bindProviderSelect('opt-fallbackProvider', 'fallbackProvider', 'Nenhuma');
+  bindProviderSelect('opt-secondOpinionProvider', 'secondOpinionProvider', 'Automático (primeira outra IA com chave)');
 
   $('btn-export-history').addEventListener('click', async () => {
     downloadFile(`study-assistant-historico-${todayStamp()}.json`, historyToJSON(await history.list()), 'application/json');
@@ -102,6 +106,13 @@ function bindNumber(id, key) {
     await save({ [key]: Number(el.value) });
     el.value = settings[key];
   });
+}
+
+function bindProviderSelect(id, key, emptyLabel) {
+  const el = $(id);
+  el.append(h('option', { value: '' }, emptyLabel), ...Object.values(PROVIDERS).map((p) => h('option', { value: p.id }, p.label)));
+  el.value = settings[key] || '';
+  el.addEventListener('change', () => save({ [key]: el.value }));
 }
 
 function bindCheck(id, key) {
