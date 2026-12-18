@@ -70,6 +70,25 @@
 | `saa:sessionKey` | session | chave AES derivada da senha mestra (somente memória) |
 | `saa:pendingAction` | session | ação vinda do menu de contexto ou do atalho |
 
+## 5.0 Adaptadores de plataforma (`content/extractor.js → ADAPTERS`)
+
+Cada adaptador tem três funções:
+- `match(doc)`: reconhece a plataforma pelo domínio ou pela estrutura, o que também funciona em páginas salvas.
+- `textRoot(doc)`: indica a área de conteúdo de onde o texto é lido.
+- `extract(scope)`: devolve as questões que a heurística genérica interpretaria mal.
+
+As áreas que o adaptador reivindica (`_claim`) são ignoradas pela heurística genérica. O resto da página segue o fluxo normal. Assim, um adaptador só precisa tratar o que é especial na plataforma.
+
+**Plataforma A (Grupo A):**
+- As Unidades de Aprendizagem ficam em blocos `.topic-container`, com o título em `.topic__title`.
+- O Desafio discursivo tem o enunciado em `.discursive_exercise`. Ao lado ficam "Detalhes da avaliação" e o editor TinyMCE. Sem o adaptador, o editor ancorava a questão e o enunciado virava "Detalhes da avaliação… Enviado em".
+- O menu lateral fica fora de `.page-content-wrapper`.
+- Os Exercícios são carregados sob demanda (`v-lazy`) e seguem a detecção genérica.
+
+**Regras gerais adicionadas junto:**
+- Quadros de editor de texto rico (`body#tinymce`, `.cke_editable`, `contenteditable`) contêm o rascunho do estudante e não são lidos.
+- Imagens grandes com `alt` vazio ou genérico (por exemplo, "Descrição da imagem não disponível") marcam a questão com `needsImage`. O painel então oferece incluir o recorte da imagem.
+
 ## 5.1 Resiliência, reaproveitamento e segunda opinião
 
 - **Repetição automática** (`providers/index.js`): os erros 408, 429, 5xx e 529, e as falhas de rede (exceto no Ollama, onde normalmente indicam o serviço desligado), são repetidos até 2 vezes com espera exponencial (1,5 s e 3 s). A espera respeita `Retry-After` e o `retryDelay` do Gemini. Se o servidor pedir mais de 30 s (cota diária esgotada), a extensão não espera e desiste na hora.

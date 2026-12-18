@@ -24,7 +24,7 @@ import { computeCrop, fitWithin } from '../shared/image.js';
 import { renderMarkdown } from '../shared/markdown.js';
 import { formatUSD } from '../shared/pricing.js';
 import { mergeFrameResults, pickDefaultQuestion, summarizeQuestion } from '../shared/page-data.js';
-import { confidenceLabel, formatAnalysisForClipboard, formatQuestionForClipboard } from '../shared/format.js';
+import { confidenceLabel, formatAnalysisForClipboard, formatQuestionForClipboard, questionLabel } from '../shared/format.js';
 import { applyTheme, copyText, debounce, downloadFile, h, todayStamp } from '../shared/dom.js';
 
 const SAA = globalThis.__SAA__;
@@ -467,14 +467,15 @@ async function analyzeSelection(fallbackText = '') {
  * Inicia a seleção de área na página.
  * @param {'text'|'image'} mode  text = envia o texto da área; image = recorta a captura de tela na área
  */
-async function startAreaPicker(mode = 'text') {
-  const retry = () => startAreaPicker(mode);
+async function startAreaPicker(mode = 'text', { questions = null } = {}) {
+  const retry = () => startAreaPicker(mode, { questions });
   await guarded(async () => {
     const tab = await getActiveTab();
     await execInTab(tab.id, { files: ['content/extractor.js'] });
     await execInTab(tab.id, { func: (o) => { globalThis.__SAA_PICKER_OPTS__ = o; }, args: [extractionOptions()] });
     await execInTab(tab.id, { files: ['content/picker.js'] });
-    state.picking = { tabId: tab.id, windowId: tab.windowId, title: tab.title || '', host: tabHost(tab), mode };
+    // questions: questão já detectada, que acompanha a imagem (ex.: aviso de imagem sem descrição)
+    state.picking = { tabId: tab.id, windowId: tab.windowId, title: tab.title || '', host: tabHost(tab), mode, questions };
     const actions = [{ label: 'Cancelar seleção', onClick: () => stopPickers(true) }];
     if (mode === 'image') {
       actions.unshift({
@@ -483,12 +484,12 @@ async function startAreaPicker(mode = 'text') {
         onClick: async () => {
           await stopPickers(true);
           await new Promise((r) => setTimeout(r, 150)); // página repinta sem o contorno
-          analyzeImage();
+          analyzeImage({ questions });
         },
       });
     }
     notice('info', mode === 'image'
-      ? 'Clique na área da página que será enviada como imagem (gráfico, figura, fórmula…). ↑ expande, ↓ reduz, Enter confirma e Esc cancela.'
+      ? 'Role a página até a imagem aparecer inteira e clique nela (gráfico, tabela, figura…). ↑ expande, ↓ reduz, Enter confirma e Esc cancela.'
       : 'Clique na área da página que contém a questão. ↑ expande a seleção, ↓ reduz, Enter confirma e Esc cancela.', { actions });
   }, retry);
 }
@@ -540,7 +541,7 @@ function onRuntimeMessage(msg, sender) {
  * Com `area` (vinda da seleção de área), a captura é recortada na área escolhida
  * e o texto dela acompanha a imagem; sem `area`, vai a tela inteira.
  */
-async function analyzeImage({ area = null, picking = null } = {}) {
+async function analyzeImage({ area = null, picking = null, questions = null } = {}) {
   const run = async () => {
     const tab = picking ? { id: picking.tabId, windowId: picking.windowId, title: picking.title, url: '' } : await getActiveTab();
     // Dá tempo para a página repintar sem o contorno da seleção
@@ -558,12 +559,20 @@ async function analyzeImage({ area = null, picking = null } = {}) {
       notice('info', 'Não foi possível recortar exatamente a área escolhida (ela está dentro de um quadro/iframe ou fora da tela); a tela inteira foi enviada.', { timeout: 6000 });
     }
     let data = null;
+    // Questão já conhecida (ex.: veio do aviso "imagem sem descrição"): acompanha a imagem
+    const known = questions || picking?.questions || null;
     if (area) {
-      data = { title: area.title || picking?.title || '', host: area.host || picking?.host || '', questions: area.questions || [], pageText: area.text || '' };
+      data = {
+        title: area.title || picking?.title || '',
+        host: area.host || picking?.host || '',
+        questions: area.questions?.length ? area.questions : known || [],
+        pageText: area.text || '',
+      };
     } else {
       try {
         data = await collectPageData(tab);
       } catch (_) { /* o texto é apenas complementar */ }
+      if (known?.length) data = { ...(data || {}), questions: known };
     }
     const provider = PROVIDERS[state.settings.activeProvider];
     if (provider.id === 'ollama') {
@@ -580,7 +589,7 @@ async function analyzeImage({ area = null, picking = null } = {}) {
   };
   // Chamado de dentro de guarded() (seleção de área) ou diretamente (botão/menu)
   if (area) return run();
-  await guarded(run, () => analyzeImage());
+  await guarded(run, () => analyzeImage({ questions }));
 }
 
 /**
@@ -622,7 +631,7 @@ function showQuestionPicker(data) {
     onclick: () => choose([q]),
   },
   h('span', { class: 'pi-head' },
-    `Questão ${q.number} · ${QUESTION_TYPE_LABELS[q.type] || q.type}${q.options?.length ? ` · ${q.options.length} alternativas` : ''}${i === def ? ' · visível na tela' : ''}`),
+    `${questionLabel(q.number)} · ${QUESTION_TYPE_LABELS[q.type] || q.type}${q.options?.length ? ` · ${q.options.length} alternativas` : ''}${i === def ? ' · visível na tela' : ''}`),
   h('span', {}, summarizeQuestion(q))));
   box.replaceChildren(
     h('h4', {}, `${data.questions.length} questões detectadas — escolha qual analisar:`),
@@ -714,12 +723,29 @@ function cacheableQuestion(input) {
  * Analisa a entrada. Reaproveita a resposta do histórico quando possível
  * (a menos que force=true).
  */
-async function analyze(input, { force = false } = {}) {
+async function analyze(input, { force = false, textOnly = false } = {}) {
   const course = els['inp-course'].value.trim();
   const mode = state.settings.mode;
   const fullInput = { ...input, course, mode };
   els['picker-list'].hidden = true;
   els['empty-state'].hidden = true;
+
+  // Imagem sem descrição: só pelo texto a IA não vê os dados e tende a inventá-los
+  const withOpaqueImage = !input.image && !textOnly ? (input.questions || []).filter((q) => q.needsImage) : [];
+  if (withOpaqueImage.length) {
+    const single = (input.questions || []).length === 1;
+    notice('warn', `${single ? 'Esta questão tem' : `${withOpaqueImage.length} questão(ões) têm`} imagem sem descrição (gráfico, tabela ou figura). Só pelo texto a IA não consegue vê-la e pode inventar os dados.`, {
+      actions: [
+        {
+          label: 'Incluir a imagem (recomendado)',
+          primary: true,
+          onClick: () => { clearNotices(); startAreaPicker('image', { questions: input.questions }); },
+        },
+        { label: 'Analisar só o texto', onClick: () => guarded(() => analyze(input, { force, textOnly: true }), analyzeQuestion) },
+      ],
+    });
+    return;
+  }
 
   if (!force && state.settings.reuseHistory) {
     const fp = cacheableQuestion(fullInput);
@@ -933,7 +959,7 @@ function renderQuestionCard(q, sourceQuestion, mode) {
 
   const card = h('article', { class: 'card q-card' },
     h('div', { class: 'q-head' },
-      h('h3', {}, `Questão ${q.number}`),
+      h('h3', {}, questionLabel(q.number)),
       q.type ? h('span', { class: 'badge' }, QUESTION_TYPE_LABELS[q.type] || q.type) : null,
       q.confidence ? h('span', { class: `badge ${q.confidence}`, title: 'Confiança declarada pelo modelo' }, `Confiança ${confidenceLabel(q.confidence).toLowerCase()}`) : null),
     q.summary ? h('p', { class: 'q-summary' }, q.summary) : null);

@@ -42,6 +42,8 @@ Extensão para o Google Chrome (Manifest V3) que lê a questão aberta numa plat
 | **Reaproveitar respostas**: a mesma questão no mesmo modo é respondida do histórico, na hora e sem custo | ✅ |
 | **Segunda opinião**: envia a questão a outra IA e diz se as duas concordam (automática quando a confiança é baixa, se ativado) | ✅ |
 | **Repetição automática** em erros temporários (429, 503…) e **IA reserva** se a principal falhar | ✅ |
+| **Plataforma A (Grupo A / etepead)**: reconhece os Desafios discursivos e ignora o editor de resposta e o menu lateral | ✅ |
+| Aviso de **imagem sem descrição**: oferece incluir a imagem antes de gastar uma chamada | ✅ |
 | Estimativa de tokens e custo por análise | ✅ |
 | Senha mestra opcional para as chaves (AES-GCM) | ✅ |
 | Proteção contra *prompt injection* e mascaramento de dados pessoais | ✅ |
@@ -221,9 +223,9 @@ study-assistant-ai/
 ```powershell
 cd study-assistant-ai
 npm install          # jsdom e puppeteer (apenas para desenvolvimento)
-npm test             # 135 testes unitários (~3 s)
+npm test             # 144 testes unitários (~3 s)
 npm run check        # sintaxe, imports e arquivos citados no manifest/HTML
-npm run test:e2e     # 38 verificações num Chrome real, com IAs simuladas
+npm run test:e2e     # 41 verificações num Chrome real, com IAs simuladas
 npm run package      # gera dist/study-assistant-ai-<versão>.zip
 ```
 
@@ -241,6 +243,8 @@ O **teste no navegador** (`npm run test:e2e`) carrega a extensão num Chrome de 
 | Não funciona em `chrome://` ou na Chrome Web Store | O Chrome bloqueia extensões nessas páginas |
 | Arquivo local (`file://`) não é lido | Ative "Permitir acesso aos URLs de arquivo" nos detalhes da extensão, ou use `npm run example` |
 | Nenhuma questão detectada | Use **Texto selecionado** ou **Selecionar área** |
+| Plataforma A: a seção Exercícios não aparece | A plataforma só carrega cada seção quando você rola até ela: role até os Exercícios e analise de novo |
+| "Imagem sem descrição" | Clique em **Incluir a imagem**, role até a imagem aparecer inteira e clique nela. A IA recebe o recorte junto com o enunciado |
 | Questão dentro de um iframe de outro domínio | Autorize o domínio do iframe ou use **Selecionar área** dentro dele |
 | Erro 404 / modelo não encontrado | Clique em **↻ Buscar modelos** e escolha um modelo disponível |
 | Erro 429 | Limite do plano (comum no Gemini gratuito). A extensão já repete sozinha quando a espera é curta; configure uma **IA reserva** em Configurações → Geração para trocar automaticamente |

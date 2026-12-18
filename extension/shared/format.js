@@ -13,7 +13,7 @@ export function confidenceLabel(c) {
 export function formatQuestionForClipboard(q) {
   const lines = [];
   const type = QUESTION_TYPE_LABELS[q.type] ? ` (${QUESTION_TYPE_LABELS[q.type]})` : '';
-  lines.push(`Questão ${q.number}${type}`);
+  lines.push(`${questionLabel(q.number)}${type}`);
   if (q.answer?.length || q.answer_text) {
     lines.push(`Resposta sugerida: ${[q.answer.join(', '), q.answer_text].filter(Boolean).join(' — ')}`);
   }
@@ -34,4 +34,11 @@ export function formatQuestionForClipboard(q) {
 
 export function formatAnalysisForClipboard(questions) {
   return questions.map(formatQuestionForClipboard).join('\n\n----------------------------------------\n\n');
+}
+
+/** "Questão 3" para números; o próprio rótulo para seções nomeadas (ex.: "Desafio"). */
+export function questionLabel(number) {
+  const n = String(number ?? '').trim();
+  if (!n) return 'Questão';
+  return /^\d+[a-z]?$/i.test(n) ? `Questão ${n}` : n;
 }

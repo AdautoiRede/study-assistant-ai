@@ -50,6 +50,9 @@
     '[class*="enunciado"]', '[class*="question-text"]', '[class*="questionText"]',
     '[class*="question_text"]', '[data-testid*="question-text"]', 'legend',
   ].join(', ');
+  /** Textos alternativos que não descrevem nada (a IA não "vê" a imagem). */
+  const USELESS_ALT =
+    /^(?:imagem|image|img|foto|figura|picture|banner|sem descri[cç][aã]o|descri[cç][aã]o da imagem n[aã]o dispon[ií]vel\.?)?$/i;
   const PAGE_CHROME_SELECTOR =
     'header, nav, footer, [role="search"], [role="banner"], [role="navigation"], [role="contentinfo"]';
 
@@ -204,8 +207,26 @@
    * Extração de texto legível (preserva código, tabelas e quebras)
    * ------------------------------------------------------------------ */
 
+  /** Imagem grande o bastante para conter conteúdo (e não um ícone). Sem layout (testes), assume que sim. */
+  function isSubstantialImage(el) {
+    let w = 0;
+    let hgt = 0;
+    try {
+      const r = el.getBoundingClientRect();
+      w = r.width;
+      hgt = r.height;
+    } catch (_) { /* sem layout */ }
+    if (!w) {
+      w = Number(el.getAttribute('width')) || 0;
+      hgt = Number(el.getAttribute('height')) || 0;
+    }
+    if (!w) return true;
+    return w >= 120 && hgt >= 60;
+  }
+
   function createCtx(opts) {
     return {
+      opaqueImages: 0,
       parts: [],
       len: 0,
       max: (opts && opts.maxChars) || 50000,
@@ -291,9 +312,11 @@
 
     if (tag === 'IMG') {
       if (!isElementHidden(el)) {
-        const alt = clean(el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('aria-label'));
+        let alt = clean(el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('aria-label'));
+        if (USELESS_ALT.test(alt)) alt = '';
         ctx.images.push(alt);
-        push(ctx, alt ? ` [Imagem: ${alt}] ` : ' [Imagem] ');
+        if (!alt && isSubstantialImage(el)) ctx.opaqueImages++;
+        push(ctx, alt ? ` [Imagem: ${alt}] ` : ' [Imagem sem descrição] ');
       }
       return;
     }
@@ -303,7 +326,8 @@
         const label = clean(el.getAttribute('aria-label') || (titleEl && titleEl.textContent));
         if (label || el.getAttribute('role') === 'img' || el.querySelectorAll('*').length > 10) {
           ctx.images.push(label);
-          push(ctx, label ? ` [Imagem/gráfico: ${label}] ` : ' [Imagem/gráfico] ');
+          if (!label) ctx.opaqueImages++;
+          push(ctx, label ? ` [Imagem/gráfico: ${label}] ` : ' [Imagem/gráfico sem descrição] ');
         }
       }
       return;
@@ -368,6 +392,7 @@
   function finishText(ctx) {
     let s = ctx.parts.join('');
     s = s
+      .replace(/[\u200b-\u200d\u2060\ufeff]/g, '') // espaços de largura zero (comuns em editores de conteúdo)
       .replace(/[ \t\f\v\u00a0]+/g, ' ')
       .replace(/ *\n */g, '\n')
       .replace(/^(?:-|\d{1,3}\.)$/gm, '') // marcadores de lista sem conteúdo (rótulos excluídos)
@@ -392,7 +417,9 @@
     const ctx = createCtx(opts);
     if (node) walk(node, ctx);
     const text = finishText(ctx);
-    return { text, hasCode: ctx.hasCode, hasTable: ctx.hasTable, images: ctx.images, truncated: ctx.truncated };
+    return {
+      text, hasCode: ctx.hasCode, hasTable: ctx.hasTable, images: ctx.images, opaqueImages: ctx.opaqueImages, truncated: ctx.truncated,
+    };
   }
 
   function textOf(node, opts) {
@@ -739,6 +766,13 @@
       units.push({ kind: 'code', markers: [ed], seeds: [ed], exclude: new Set() });
     }
 
+    // Partes já tratadas por um adaptador de plataforma
+    if (o.skipWithin && o.skipWithin.length) {
+      for (let i = units.length - 1; i >= 0; i--) {
+        if (units[i].markers.every((m) => o.skipWithin.some((root) => containsDeep(root, m)))) units.splice(i, 1);
+      }
+    }
+
     if (!units.length) return [];
 
     /* 4) Contêiner e enunciado de cada unidade */
@@ -800,6 +834,7 @@
         hasTable: !!info.hasTable,
         hasImages: !!(info.images && info.images.length),
         imageAlts: (info.images || []).filter(Boolean).slice(0, 10),
+        needsImage: (info.opaqueImages || 0) > 0,
         inView: vp.inView,
         focused: vp.focused,
         _anchor: anchor,
@@ -858,6 +893,7 @@
       hasTable: /\|.*\|/.test(statement),
       hasImages: /\[Imagem/.test(statement),
       imageAlts: [],
+      needsImage: /\[Imagem(?:\/gráfico)? sem descrição\]/.test(statement),
       inView: 0,
       focused: false,
       source: 'text',
@@ -963,10 +999,113 @@
     }
   }
 
-  function pickMainRoot(doc) {
+  function pickMainRoot(doc, adapter) {
+    const fromAdapter = adapter && adapter.textRoot ? adapter.textRoot(doc) : null;
+    if (fromAdapter && clean(fromAdapter.textContent).length > 200) return fromAdapter;
     const main = doc.querySelector('main, [role="main"]');
     if (main && clean(main.textContent).length > 200) return main;
     return doc.body || doc.documentElement;
+  }
+
+  /**
+   * Quadro de editor de texto rico (TinyMCE, CKEditor…): contém o rascunho do
+   * próprio estudante, não a questão. Não é lido.
+   */
+  function isEditorDocument(doc) {
+    const b = doc && doc.body;
+    if (!b) return false;
+    return b.id === 'tinymce' || /\b(mce-content-body|cke_editable)\b/.test(b.className || '') ||
+      b.getAttribute('contenteditable') === 'true' || b.getAttribute('contenteditable') === '';
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Adaptadores de plataformas específicas
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Cada adaptador reconhece uma plataforma e extrai as questões que a heurística
+   * genérica interpretaria mal. As partes que ele "reivindica" (claim) são
+   * ignoradas pela heurística genérica; o restante da página segue o fluxo normal.
+   */
+  const ADAPTERS = [
+    {
+      id: 'grupoa',
+      name: 'Plataforma A (Grupo A)',
+      match(doc) {
+        return /(^|\.)grupoa\.education$/i.test(hostOf(doc)) ||
+          !!doc.querySelector('.maisa-container .runtime_template_wrapper, .discursive_exercise');
+      },
+      /** Área de conteúdo, sem o menu lateral das Unidades de Aprendizagem. */
+      textRoot(doc) {
+        return doc.querySelector('.page-content-wrapper');
+      },
+      /**
+       * Desafio (questão discursiva): o enunciado fica em .discursive_exercise e o
+       * editor de resposta (TinyMCE) fica ao lado, com "Detalhes da avaliação".
+       */
+      extract(scope) {
+        const list = [];
+        if (scope.matches && scope.matches('.discursive_exercise')) list.push(scope);
+        else if (scope.closest && scope.closest('.discursive_exercise')) list.push(scope.closest('.discursive_exercise'));
+        else list.push(...Array.from(scope.querySelectorAll('.discursive_exercise')));
+        const out = [];
+        for (const ex of list) {
+          if (!isDisplayed(ex)) continue;
+          const t = extractText(ex, { maxChars: 8000 });
+          if (clean(t.text).length < 15) continue;
+          const topic = ex.closest('.topic-container');
+          const titleEl = topic && topic.querySelector('.topic__title');
+          const title = clean(titleEl ? titleEl.textContent : '') || 'Desafio';
+          const vp = viewportInfo(topic || ex);
+          out.push({
+            number: title,
+            type: 'essay',
+            statement: t.text,
+            options: [],
+            items: [],
+            hasCode: t.hasCode,
+            hasTable: t.hasTable,
+            hasImages: t.images.length > 0,
+            imageAlts: t.images.filter(Boolean).slice(0, 10),
+            needsImage: t.opaqueImages > 0,
+            inView: vp.inView,
+            focused: vp.focused,
+            source: 'adapter:grupoa',
+            _claim: topic || ex,
+          });
+        }
+        return out;
+      },
+    },
+  ];
+
+  function findAdapter(doc) {
+    for (const a of ADAPTERS) {
+      try {
+        if (a.match(doc)) return a;
+      } catch (_) { /* adaptador com defeito não deve quebrar a extração */ }
+    }
+    return null;
+  }
+
+  /** Questões do adaptador + questões genéricas fora das áreas reivindicadas. */
+  function collectQuestions(scope, doc, o) {
+    const adapter = findAdapter(doc);
+    let adapted = [];
+    if (adapter) {
+      try {
+        adapted = adapter.extract(scope);
+      } catch (_) {
+        adapted = [];
+      }
+    }
+    const generic = extractQuestions(scope, Object.assign({}, o, { skipWithin: adapted.map((q) => q._claim) }));
+    const questions = adapted.concat(generic).map((q, i) => {
+      delete q._claim;
+      q.id = `q${i + 1}`;
+      return q;
+    });
+    return { adapter, questions };
   }
 
   function redactQuestion(q) {
@@ -996,14 +1135,21 @@
    */
   function extractPage(doc, opts) {
     const o = Object.assign({ maxChars: 15000, redact: true }, opts || {});
-    const structured = extractQuestions(doc, o);
-    const page = extractText(pickMainRoot(doc), { maxChars: o.maxChars });
+    if (isEditorDocument(doc)) {
+      return {
+        version: VERSION, title: '', host: hostOf(doc), isTop: isTopFrame(doc), questions: [], pageText: '',
+        truncated: false, hasCode: false, hasTable: false, imageCount: 0, selection: '', editorFrame: true,
+      };
+    }
+    const { adapter, questions: structured } = collectQuestions(doc.body || doc.documentElement, doc, o);
+    const page = extractText(pickMainRoot(doc, adapter), { maxChars: o.maxChars });
     const textQs = parseQuestionsFromText(page.text);
     const questions = mergeTextQuestions(structured, textQs);
     const out = {
       version: VERSION,
       title: clean(doc.title || ''),
       host: hostOf(doc),
+      platform: adapter ? adapter.name : '',
       isTop: isTopFrame(doc),
       questions,
       pageText: page.text,
@@ -1029,7 +1175,7 @@
     const o = Object.assign({ maxChars: 15000, redact: true }, opts || {});
     const doc = el.ownerDocument;
     const t = extractText(el, { maxChars: o.maxChars });
-    let questions = extractQuestions(el, Object.assign({}, o, { bound: el }));
+    let { questions } = collectQuestions(el, doc, Object.assign({}, o, { bound: el }));
     if (!questions.length) questions = parseQuestionsFromText(t.text);
     let rect = null;
     try {

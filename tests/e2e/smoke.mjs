@@ -69,6 +69,14 @@ const srv = createServer((req, res) => {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       return res.end(exampleHtml);
     }
+    if (req.url === '/plataforma-a') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(readFileSync(join(ROOT, 'examples', 'plataforma-a-exemplo.html')));
+    }
+    if (req.url === '/grafico.png') {
+      res.setHeader('content-type', 'image/png');
+      return res.end(readFileSync(join(EXT, 'icons', 'icon128.png')));
+    }
     if (req.url === '/favicon.ico') { res.statusCode = 204; return res.end(); }
     requests.push({ url: req.url, body });
     res.setHeader('content-type', 'application/json');
@@ -295,6 +303,24 @@ try {
     // Sem gesto do usuário o Chrome não concede activeTab, então a captura costuma ser negada em testes automatizados
     console.log(`INFO  Imagem: captura não permitida neste ambiente — aviso exibido: "${imgNotice.slice(0, 120)}"`);
   }
+  await panel.evaluate(() => document.getElementById('notices').replaceChildren());
+
+  /* ---------------- Plataforma A (estrutura sintética) ---------------- */
+  const pa = await open(`${BASE}/plataforma-a`, extId);
+  await pa.setViewport({ width: 1100, height: 900 });
+  await panel.evaluate(() => document.getElementById('btn-question').click());
+  await until(panel, () => document.querySelectorAll('.picker-items button').length === 2 && !document.getElementById('picker-list').hidden, null, { label: 'questões da Plataforma A' });
+  const paItems = await panel.$$eval('.picker-items button', (bs) => bs.map((b) => b.textContent));
+  check('Plataforma A: Desafio (discursiva) + exercício detectados', /^Desafio · Discursiva/.test(paItems[0]) && /Múltipla escolha/.test(paItems[1]), paItems.join(' | ').slice(0, 160));
+  await panel.evaluate(() => document.querySelector('.picker-items button').click());
+  await until(panel, () => [...document.querySelectorAll('#notices button')].some((b) => b.textContent.startsWith('Incluir a imagem')), null, { label: 'aviso de imagem sem descrição' });
+  check('Plataforma A: avisa sobre a imagem sem descrição antes de gastar uma chamada', true);
+  const beforePa = chatCalls().length;
+  await panel.evaluate(() => [...document.querySelectorAll('#notices button')].find((b) => b.textContent === 'Analisar só o texto').click());
+  for (let i = 0; i < 40 && chatCalls().length === beforePa; i++) await sleep(150);
+  const paMsg = chatCalls().length > beforePa ? JSON.parse(chatCalls().at(-1).body).messages.at(-1).content : '';
+  check('Plataforma A: enunciado do Desafio enviado, sem o editor nem "Detalhes da avaliação"', /proponha quais gêneros/.test(paMsg) && !/Detalhes da avaliação|Enviado em/.test(paMsg));
+  await until(panel, () => document.getElementById('busy').hidden, null, { label: 'fim da análise do Desafio' });
 } catch (err) {
   console.log('ERRO NO ROTEIRO:', err.message);
   results.push({ name: 'roteiro', ok: false });
