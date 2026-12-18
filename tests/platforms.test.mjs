@@ -60,13 +60,39 @@ const PLATAFORMA_A = `
     <div id="1003"><div class="topic-container">
       <div class="maisa-container">
         <div class="topic__title"><section class="underlined-title"><h2 class="text-title">Exercícios</h2></section></div>
-        <div class="v-lazy"><div class="runtime_template_wrapper">
-          <div class="exercise">
-            <p>1) Qual conjunto contém todos os números inteiros?</p>
-            <label><input type="radio" name="ex1" value="a"> Naturais</label>
-            <label><input type="radio" name="ex1" value="b"> Racionais</label>
-            <label><input type="radio" name="ex1" value="c"> Primos</label>
-          </div>
+        <div class="v-lazy"><div class="autoScrollBar">
+          <div class="questions-container"><div class="question-container">
+            <div id="question-wrapper_1" class="question"><div class="question-wrapper">
+              <div class="row question-header"><div class="question-header__question-number"><h3>Questão 1</h3></div></div>
+              <hr class="question-divider">
+              <div class="runtime_template_wrapper content-wrapper"><div class="question autoScrollBar"><div class="question">
+                <p><strong>Considere os conjuntos da figura abaixo.</strong></p>
+                <figure><div><img class="banner-img" src="conjuntos.jpg" width="600" height="300" alt="Descrição da imagem não disponível"></div></figure>
+                <p><strong>Qual conjunto contém todos os números inteiros?</strong></p>
+              </div></div></div>
+              <div><span class="question-text">Selecione a resposta:</span></div>
+              <div class="pa-0" role="radiogroup" aria-label="Opções de resposta da questão 1">
+                <div><div id="option-0" class="option-wrapper"><li>
+                  <div class="option-card-render is-disabled-option"><input class="option-card-render__radio-input" type="radio" aria-label="a">
+                    <div class="letter-container"><span class="letter-text">a</span></div>
+                    <div class="wrapper-html-renderer"><div class="runtime_template_wrapper"><div class="question-option"><p>Naturais</p></div></div></div></div>
+                  <div class="quiz-feedback__wrapper"><span class="option__status status__incorrect"></span>
+                    <div class="option__feedback"><p class="feedback__title">Comentários da resposta</p><div class="question-feedback"><p>GABARITO-OCULTO: os racionais contêm os inteiros.</p></div></div></div>
+                </li></div></div>
+                <div><div id="option-1" class="option-wrapper"><li>
+                  <div class="option-card-render is-correct-option"><input class="option-card-render__radio-input" type="radio" aria-label="b">
+                    <div class="letter-container"><span class="letter-text">b</span></div>
+                    <div class="wrapper-html-renderer"><div class="runtime_template_wrapper"><div class="question-option"><p>Racionais</p></div></div></div></div>
+                  <div class="quiz-feedback__wrapper"><span class="option__status status__correct">Você acertou!</span></div>
+                </li></div></div>
+                <div><div id="option-2" class="option-wrapper"><li>
+                  <div class="option-card-render is-disabled-option"><input class="option-card-render__radio-input" type="radio" aria-label="c">
+                    <div class="letter-container"><span class="letter-text">c</span></div>
+                    <div class="wrapper-html-renderer"><div class="runtime_template_wrapper"><div class="question-option"><p>Primos</p></div></div></div></div>
+                </li></div></div>
+              </div>
+            </div></div>
+          </div></div>
         </div></div>
       </div>
     </div></div>
@@ -97,13 +123,36 @@ describe('adaptador: Plataforma A (Grupo A)', () => {
     assert.deepEqual(desafio.imageAlts, []);
   });
 
-  test('o editor de resposta não vira uma questão falsa; os Exercícios seguem a detecção genérica', () => {
+  test('o editor de resposta não vira uma questão falsa', () => {
     const r = SAA.extractPage(makeDoc(PLATAFORMA_A, { url: URL_A }));
     assert.equal(r.questions.length, 2, JSON.stringify(r.questions.map((q) => [q.number, q.type])));
-    const ex = r.questions.find((q) => q.type === 'multiple_choice');
-    assert.deepEqual(ex.options.map((o) => o.text), ['Naturais', 'Racionais', 'Primos']);
-    assert.match(ex.statement, /números inteiros/);
     assert.deepEqual(r.questions.map((q) => q.id), ['q1', 'q2']);
+    assert.ok(!r.questions.some((q) => /Detalhes da avaliação/.test(q.statement)));
+  });
+
+  test('Exercícios: número, enunciado, alternativas com letras e imagem sem descrição', () => {
+    const r = SAA.extractPage(makeDoc(PLATAFORMA_A, { url: URL_A }));
+    const ex = r.questions.find((q) => q.type === 'multiple_choice');
+    assert.equal(ex.number, '1');
+    assert.equal(ex.source, 'adapter:grupoa');
+    assert.deepEqual(ex.options, [{ key: 'A', text: 'Naturais' }, { key: 'B', text: 'Racionais' }, { key: 'C', text: 'Primos' }]);
+    assert.match(ex.statement, /Considere os conjuntos[\s\S]*\[Imagem sem descrição\][\s\S]*números inteiros/);
+    assert.doesNotMatch(ex.statement, /Selecione a resposta|Questão 1/);
+    assert.equal(ex.needsImage, true);
+  });
+
+  test('Exercícios já respondidos: comentários de correção e "Você acertou!" não são enviados', () => {
+    const r = SAA.extractPage(makeDoc(PLATAFORMA_A, { url: URL_A }));
+    const all = JSON.stringify(r.questions) + r.pageText;
+    assert.doesNotMatch(all, /GABARITO-OCULTO|Comentários da resposta|Você acertou/);
+  });
+
+  test('seleção de área: clicar numa alternativa devolve a questão inteira', () => {
+    const doc = makeDoc(PLATAFORMA_A, { url: URL_A });
+    const r = SAA.extractFromElement(doc.getElementById('option-1'), {});
+    assert.equal(r.questions.length, 1);
+    assert.equal(r.questions[0].options.length, 3);
+    assert.match(r.questions[0].statement, /números inteiros/);
   });
 
   test('o texto da página ignora o menu lateral', () => {

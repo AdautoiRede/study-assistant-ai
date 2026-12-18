@@ -73,7 +73,7 @@ const srv = createServer((req, res) => {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       return res.end(readFileSync(join(ROOT, 'examples', 'plataforma-a-exemplo.html')));
     }
-    if (req.url === '/grafico.png') {
+    if (req.url === '/grafico.png' || req.url === '/conjuntos.jpg') {
       res.setHeader('content-type', 'image/png');
       return res.end(readFileSync(join(EXT, 'icons', 'icon128.png')));
     }
@@ -311,7 +311,7 @@ try {
   await panel.evaluate(() => document.getElementById('btn-question').click());
   await until(panel, () => document.querySelectorAll('.picker-items button').length === 2 && !document.getElementById('picker-list').hidden, null, { label: 'questões da Plataforma A' });
   const paItems = await panel.$$eval('.picker-items button', (bs) => bs.map((b) => b.textContent));
-  check('Plataforma A: Desafio (discursiva) + exercício detectados', /^Desafio · Discursiva/.test(paItems[0]) && /Múltipla escolha/.test(paItems[1]), paItems.join(' | ').slice(0, 160));
+  check('Plataforma A: Desafio (discursiva) + exercício detectados', /^Desafio · Discursiva/.test(paItems[0]) && /^Questão 1 · Múltipla escolha · 3 alternativas/.test(paItems[1]), paItems.join(' | ').slice(0, 160));
   await panel.evaluate(() => document.querySelector('.picker-items button').click());
   await until(panel, () => [...document.querySelectorAll('#notices button')].some((b) => b.textContent.startsWith('Incluir a imagem')), null, { label: 'aviso de imagem sem descrição' });
   check('Plataforma A: avisa sobre a imagem sem descrição antes de gastar uma chamada', true);

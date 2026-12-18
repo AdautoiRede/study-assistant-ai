@@ -1040,6 +1040,13 @@
         return doc.querySelector('.page-content-wrapper');
       },
       /**
+       * Fora do texto enviado: comentários de correção e selos "Você acertou!"
+       * (aparecem depois de responder) e o editor de resposta.
+       */
+      textExclude(root) {
+        return Array.from(root.querySelectorAll('.quiz-feedback__wrapper, .option__feedback, .option__status, .tox, .answer-pattern-container'));
+      },
+      /**
        * Desafio (questão discursiva): o enunciado fica em .discursive_exercise e o
        * editor de resposta (TinyMCE) fica ao lado, com "Detalhes da avaliação".
        */
@@ -1072,6 +1079,59 @@
             focused: vp.focused,
             source: 'adapter:grupoa',
             _claim: topic || ex,
+          });
+        }
+        return out.concat(this.extractExercises(scope));
+      },
+      /**
+       * Exercícios (múltipla escolha): uma questão por vez em .question-wrapper,
+       * número no cabeçalho, enunciado no primeiro bloco de conteúdo e alternativas
+       * no radiogroup (letra + .question-option). Comentários de correção são ignorados.
+       */
+      extractExercises(scope) {
+        let wrappers = Array.from(scope.querySelectorAll('.question-wrapper'));
+        if (!wrappers.length && scope.closest && scope.closest('.question-wrapper')) wrappers = [scope.closest('.question-wrapper')];
+        const out = [];
+        for (const w of wrappers) {
+          if (!isDisplayed(w)) continue;
+          const group = w.querySelector('[role="radiogroup"], [role="group"]');
+          const stmtEl = Array.from(w.querySelectorAll('.runtime_template_wrapper'))
+            .find((el) => !(group && containsDeep(group, el)));
+          if (!stmtEl) continue;
+          const exclude = new Set(this.textExclude(w));
+          const st = extractText(stmtEl, { maxChars: 8000, exclude });
+          const optionEls = group ? Array.from(group.querySelectorAll('.option-wrapper, [id^="option-"]'))
+            .filter((el, i, arr) => !arr.some((other) => other !== el && containsDeep(other, el))) : [];
+          let opaque = st.opaqueImages;
+          const alts = st.images.filter(Boolean);
+          const options = optionEls.map((el, i) => {
+            const letterEl = el.querySelector('.letter-text');
+            const bodyEl = el.querySelector('.question-option') || el.querySelector('.wrapper-html-renderer') || el;
+            const t = extractText(bodyEl, { maxChars: 2000, exclude });
+            opaque += t.opaqueImages;
+            const letter = clean(letterEl ? letterEl.textContent : '').toUpperCase();
+            return { key: /^[A-J]$/.test(letter) ? letter : String.fromCharCode(65 + i), text: t.text.replace(/\n+/g, ' ').trim() };
+          }).filter((o) => o.text);
+          if (!clean(st.text) && !options.length) continue;
+          const head = w.querySelector('.question-header__question-number, .question-header h3');
+          const numMatch = /(\d+)/.exec(clean(head ? head.textContent : ''));
+          const kind = w.querySelector('input[type="checkbox"]') ? 'checkbox' : 'radio';
+          const vp = viewportInfo(w);
+          out.push({
+            number: numMatch ? numMatch[1] : '',
+            type: options.length ? inferChoiceType(kind, options, st.text) : 'essay',
+            statement: st.text,
+            options,
+            items: [],
+            hasCode: st.hasCode,
+            hasTable: st.hasTable,
+            hasImages: st.images.length > 0,
+            imageAlts: alts.slice(0, 10),
+            needsImage: opaque > 0,
+            inView: vp.inView,
+            focused: vp.focused,
+            source: 'adapter:grupoa',
+            _claim: w,
           });
         }
         return out;
@@ -1142,7 +1202,9 @@
       };
     }
     const { adapter, questions: structured } = collectQuestions(doc.body || doc.documentElement, doc, o);
-    const page = extractText(pickMainRoot(doc, adapter), { maxChars: o.maxChars });
+    const textRoot = pickMainRoot(doc, adapter);
+    const textExclude = adapter && adapter.textExclude ? new Set(adapter.textExclude(textRoot)) : null;
+    const page = extractText(textRoot, { maxChars: o.maxChars, exclude: textExclude });
     const textQs = parseQuestionsFromText(page.text);
     const questions = mergeTextQuestions(structured, textQs);
     const out = {

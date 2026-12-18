@@ -42,7 +42,7 @@ Extensão para o Google Chrome (Manifest V3) que lê a questão aberta numa plat
 | **Reaproveitar respostas**: a mesma questão no mesmo modo é respondida do histórico, na hora e sem custo | ✅ |
 | **Segunda opinião**: envia a questão a outra IA e diz se as duas concordam (automática quando a confiança é baixa, se ativado) | ✅ |
 | **Repetição automática** em erros temporários (429, 503…) e **IA reserva** se a principal falhar | ✅ |
-| **Plataforma A (Grupo A / etepead)**: reconhece os Desafios discursivos e ignora o editor de resposta e o menu lateral | ✅ |
+| **Plataforma A (Grupo A / etepead)**: reconhece os Desafios discursivos e os Exercícios de múltipla escolha; ignora o editor de resposta, o menu lateral e os comentários de correção | ✅ |
 | Aviso de **imagem sem descrição**: oferece incluir a imagem antes de gastar uma chamada | ✅ |
 | Estimativa de tokens e custo por análise | ✅ |
 | Senha mestra opcional para as chaves (AES-GCM) | ✅ |
@@ -223,7 +223,7 @@ study-assistant-ai/
 ```powershell
 cd study-assistant-ai
 npm install          # jsdom e puppeteer (apenas para desenvolvimento)
-npm test             # 144 testes unitários (~3 s)
+npm test             # 147 testes unitários (~3 s)
 npm run check        # sintaxe, imports e arquivos citados no manifest/HTML
 npm run test:e2e     # 41 verificações num Chrome real, com IAs simuladas
 npm run package      # gera dist/study-assistant-ai-<versão>.zip

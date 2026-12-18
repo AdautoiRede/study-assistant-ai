@@ -83,7 +83,8 @@ As áreas que o adaptador reivindica (`_claim`) são ignoradas pela heurística 
 - As Unidades de Aprendizagem ficam em blocos `.topic-container`, com o título em `.topic__title`.
 - O Desafio discursivo tem o enunciado em `.discursive_exercise`. Ao lado ficam "Detalhes da avaliação" e o editor TinyMCE. Sem o adaptador, o editor ancorava a questão e o enunciado virava "Detalhes da avaliação… Enviado em".
 - O menu lateral fica fora de `.page-content-wrapper`.
-- Os Exercícios são carregados sob demanda (`v-lazy`) e seguem a detecção genérica.
+- Os Exercícios mostram uma questão por vez em `.question-wrapper`: o número fica no `h3` do cabeçalho, o enunciado no primeiro `.runtime_template_wrapper` e as alternativas no `radiogroup` (`.letter-text` + `.question-option`). Depois de respondida, cada alternativa mostra "Comentários da resposta" e "Você acertou!", que ficam fora do envio (`textExclude`) para a IA analisar a questão sem copiar o gabarito.
+- Os Exercícios são carregados sob demanda (`v-lazy`), só quando o estudante rola até eles.
 
 **Regras gerais adicionadas junto:**
 - Quadros de editor de texto rico (`body#tinymce`, `.cke_editable`, `contenteditable`) contêm o rascunho do estudante e não são lidos.
